@@ -1,0 +1,26 @@
+name = "fire-counsel-student-workspace"
+main = "worker/index.ts"
+compatibility_date = "2026-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+
+# Free Cloudflare Workers AI binding (used automatically when deployed to Cloudflare)
+[ai]
+binding = "AI"
+
+[vars]
+OPENAI_BASE_URL = "https://api.openai.com/v1"
+OPENAI_MODEL = "gpt-4o-mini"
+CF_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct"
+EMAIL_FROM = "notifications@firecounsel.app"
+
+# Configure these secrets via `wrangler secret put <KEY>` before production deploy:
+# - DATABASE_URL (Supabase PostgreSQL / Neon PostgreSQL connection string)
+# - GEMINI_API_KEY
+# - OPENAI_API_KEY
+# - SESSION_SECRET
+# - ADMIN_SETUP_KEY
+# - RESEND_API_KEY

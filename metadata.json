@@ -1,0 +1,6 @@
+{
+  "name": "Fire Counsel — Student Workspace",
+  "description": "Database-grounded legal examination centre, rubric-based marking, collaborative reading groups, and notification workspace for law students.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

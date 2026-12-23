@@ -4,12 +4,13 @@ export type WorkspaceTab =
   | 'exams'
   | 'schedule'
   | 'results'
+  | 'coach'
   | 'groups'
   | 'shared'
   | 'notifications'
   | 'settings';
 
-export type AIProviderId = 'auto' | 'gemini' | 'openai' | 'cloudflare';
+export type AIProviderId = 'auto' | 'firecounsel' | 'gemini' | 'openai' | 'cloudflare';
 
 export interface UserProfile {
   id: string;
@@ -431,7 +432,7 @@ export interface DirectSharedMaterial {
 }
 
 export interface SystemHealthStatus {
-  databaseMode: 'supabase_postgres' | 'neon_postgres' | 'preview_local';
+  databaseMode: 'neon_postgres' | 'preview_local';
   providers: {
     gemini: boolean;
     openaiCompatible: boolean;
@@ -439,6 +440,33 @@ export interface SystemHealthStatus {
   };
   emailConfigured: boolean;
   realtimeMode: 'websocket' | 'polling';
+  /** True only on a local server with sample data and no database. */
+  sampleSignIn: boolean;
+}
+
+export interface StudyTask {
+  id: string;
+  title: string;
+  dueOn: string | null;
+  done: boolean;
+}
+
+/** What Fire Counsel knows about this student's learning, read from its own tables. */
+export interface StudyOverview {
+  memoryKeys: Array<{ key: string; label: string }>;
+  memory: Array<{ key: string; label: string; value: string }>;
+  mastery: Array<{ topic: string; course: string; score: number; samples: number; level: string }>;
+  misconceptions: Array<{ id: string; topic: string; description: string; correction: string }>;
+  reviews: Array<{ id: string; topic: string; prompt: string; answer: string; overdueDays: number }>;
+  reviewLoad: { total: number; due: number; next7Days: number };
+  recommendations: Array<{ id: string; title: string; reason: string; topic: string }>;
+  tasks: StudyTask[];
+  fireCounselResults: Array<{ id: string; title: string; course: string; status: string; score: number | null; totalMarks: number; date: string | null }>;
+  allowance: {
+    premium: boolean;
+    paused: boolean;
+    features: Array<{ key: string; label: string; limit: number | null; used: number }>;
+  } | null;
 }
 
 export interface WorkspaceCopy {
@@ -512,8 +540,9 @@ export interface WorkspaceSettingsConfig {
 
 export interface WorkspaceAiSetup {
   defaultProvider: AIProviderId;
-  fallbackOrder: Array<'gemini' | 'cloudflare' | 'openai'>;
+  fallbackOrder: Array<Exclude<AIProviderId, 'auto'>>;
   enabledProviders: {
+    firecounsel: boolean;
     gemini: boolean;
     openai: boolean;
     cloudflare: boolean;

@@ -1,5 +1,4 @@
-import React, { useMemo, useState } from 'react';
-import { jsPDF } from 'jspdf';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -12,13 +11,15 @@ import {
   ChevronLeft,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
+import { FIRE_COUNSEL_URL } from '../lib/fireCounselSite.ts';
 import { useWorkspaceConfig } from '../lib/workspaceConfig.tsx';
-import type { ExamAttempt, ExamRecord, KnowledgeSource } from '../shared/types.ts';
+import type { ExamAttempt, ExamRecord, KnowledgeSource, StudyOverview } from '../shared/types.ts';
 
 interface ResultsMarkingPageProps {
   attempts: ExamAttempt[];
   exams: ExamRecord[];
   sources: KnowledgeSource[];
+  fireCounselResults: StudyOverview['fireCounselResults'];
   selectedAttemptId: string | null;
   onSelectAttempt: (attemptId: string | null) => void;
   onRefreshAttempts: () => Promise<void>;
@@ -37,6 +38,7 @@ export const ResultsMarkingPage: React.FC<ResultsMarkingPageProps> = ({
   attempts,
   exams,
   sources,
+  fireCounselResults,
   selectedAttemptId,
   onSelectAttempt,
   onRefreshAttempts,
@@ -58,19 +60,58 @@ export const ResultsMarkingPage: React.FC<ResultsMarkingPageProps> = ({
 
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
 
+  // Lists leave the photos out; fetch them only when the script is opened.
+  const [scriptPages, setScriptPages] = useState<Record<string, string>>({});
+  const attemptId = activeAttempt?.id;
+  const hasPhotos = Boolean(activeAttempt?.files.length);
+  useEffect(() => {
+    if (subTab !== 'recognised_script' || !attemptId || !hasPhotos) return;
+    let current = true;
+    void apiFetch<{ attempt: ExamAttempt }>(`/api/exam-attempts/${attemptId}`)
+      .then((r) => current && setScriptPages(Object.fromEntries(r.attempt.files.map((f) => [f.id, f.dataUrl]))))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [subTab, attemptId, hasPhotos]);
+
+  const [regradeError, setRegradeError] = useState<string | null>(null);
+  const mainSiteResults = fireCounselResults.length > 0 && (
+    <section className="rounded-2xl border border-neutral-200 dark:border-white/[0.08] bg-white dark:bg-[#14151A] glass-tile p-5 space-y-3">
+      <h2 className="font-display text-lg font-semibold text-neutral-900 dark:text-white">Results from Fire Counsel</h2>
+      <ul className="divide-y divide-neutral-200 dark:divide-white/[0.08]">
+        {fireCounselResults.map((r) => (
+          <li key={r.id} className="flex items-center justify-between gap-3 py-2.5 text-sm text-neutral-900 dark:text-white">
+            <a href={`${FIRE_COUNSEL_URL}/examiner.html`} className="min-w-0 hover:underline">
+              {r.title}
+              <span className="block text-xs text-neutral-600 dark:text-neutral-400">
+                {[r.course, r.date && new Date(r.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })].filter(Boolean).join(' · ')}
+              </span>
+            </a>
+            <span className="font-mono-tabular whitespace-nowrap">{r.score == null ? 'Being marked' : `${r.score} / ${r.totalMarks}`}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+
   async function handleRetryGrading() {
     if (!activeAttempt) return;
     setRegrading(true);
+    setRegradeError(null);
     try {
       await apiFetch(`/api/exam-attempts/${activeAttempt.id}/regrade`, { method: 'POST' });
       await onRefreshAttempts();
+    } catch (err) {
+      setRegradeError(err instanceof Error ? err.message : 'Marking did not finish. Try again.');
     } finally {
       setRegrading(false);
     }
   }
 
-  function handleExportPdf() {
+  async function handleExportPdf() {
     if (!activeAttempt || !activeExam) return;
+    const { jsPDF } = await import('jspdf');
     const doc = new jsPDF();
     doc.setFontSize(16);
     doc.text('Fire Counsel — Official Examination Result', 14, 18);
@@ -105,6 +146,8 @@ export const ResultsMarkingPage: React.FC<ResultsMarkingPageProps> = ({
 
   if (!activeAttempt) {
     return (
+      <div className="space-y-6">
+      {mainSiteResults}
       <div className="rounded-2xl border border-dashed border-neutral-200 dark:border-white/10 bg-white dark:bg-[#14151A] p-12 text-center">
         <FileText className="w-9 h-9 text-neutral-400 mx-auto mb-3" />
         <h2 className="font-display text-lg font-semibold text-neutral-900 dark:text-white">
@@ -113,6 +156,7 @@ export const ResultsMarkingPage: React.FC<ResultsMarkingPageProps> = ({
         <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
           Complete an examination in the Examination Centre to inspect your criteria-level marking breakdown and remediation plan.
         </p>
+      </div>
       </div>
     );
   }
@@ -227,7 +271,8 @@ export const ResultsMarkingPage: React.FC<ResultsMarkingPageProps> = ({
             </div>
           </div>
 
-          {activeAttempt.status === 'grading_failed' && (
+          {['grading_failed', 'submitted', 'grading'].includes(activeAttempt.status) && (
+            <div className="space-y-2">
             <button
               type="button"
               disabled={regrading}
@@ -235,8 +280,10 @@ export const ResultsMarkingPage: React.FC<ResultsMarkingPageProps> = ({
               className="inline-flex items-center gap-2 rounded-xl bg-[#EA580C] px-4 py-2.5 text-xs font-semibold text-white"
             >
               <RefreshCw className={`w-4 h-4 ${regrading ? 'animate-spin' : ''}`} />
-              <span>Retry Marking</span>
+              <span>{regrading ? 'Marking...' : 'Retry Marking'}</span>
             </button>
+            {(regradeError ?? activeAttempt.gradingError) && <p role="alert" className="max-w-sm text-sm text-red-700 dark:text-red-300">{regradeError ?? activeAttempt.gradingError}</p>}
+            </div>
           )}
         </div>
       </div>
@@ -432,7 +479,7 @@ export const ResultsMarkingPage: React.FC<ResultsMarkingPageProps> = ({
                     </div>
                     {f.mimeType.startsWith('image/') ? (
                       <img
-                        src={f.dataUrl}
+                        src={scriptPages[f.id] || undefined}
                         alt={f.filename}
                         className="rounded-xl border border-neutral-200 dark:border-white/10 max-h-80 object-contain w-full bg-black/20"
                       />
@@ -542,6 +589,7 @@ export const ResultsMarkingPage: React.FC<ResultsMarkingPageProps> = ({
           </div>
         </div>
       )}
+      {mainSiteResults}
     </div>
   );
 };

@@ -59,8 +59,7 @@ export async function notifyUser(
   if (shouldEmail && env.RESEND_API_KEY && env.RESEND_API_KEY.trim()) {
     const user = await repo.findUserById(input.userId);
     if (user?.email) {
-      // Non-blocking background email dispatch
-      void dispatchResendEmail(env.RESEND_API_KEY, env.EMAIL_FROM || 'Fire Counsel <notifications@firecounsel.app>', {
+      await dispatchResendEmail(env.RESEND_API_KEY, env.EMAIL_FROM || 'Fire Counsel <notifications@firecounsel.app>', {
         to: user.email,
         subject: input.title,
         text: `${input.body}\n\nOpen Fire Counsel Student Workspace to view details.`,

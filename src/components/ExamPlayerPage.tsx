@@ -457,7 +457,7 @@ export const ExamPlayerPage: React.FC<ExamPlayerPageProps> = ({ exam, onExit, on
                 Handwritten Answer / Script Capture (Optional)
               </div>
               <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                Upload a photo or PDF scan of handwritten work for OCR transcription and rubric grading.
+                Take a clear photo of each page. The writing is read and marked with your typed answer.
               </div>
             </div>
             <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl border border-neutral-200 dark:border-white/15 bg-neutral-50 dark:bg-white/[0.04] hover:border-[#F97316]/50 px-3.5 py-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200 whitespace-nowrap">
@@ -465,7 +465,7 @@ export const ExamPlayerPage: React.FC<ExamPlayerPageProps> = ({ exam, onExit, on
               <span>{uploadingFile ? 'Uploading...' : 'Attach Script'}</span>
               <input
                 type="file"
-                accept="image/png,image/jpeg,image/webp,application/pdf"
+                accept="image/png,image/jpeg,image/webp"
                 onChange={(e) => handleFileUpload(activeQuestion.id, e)}
                 className="hidden"
               />

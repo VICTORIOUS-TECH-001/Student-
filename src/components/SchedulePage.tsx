@@ -1,16 +1,38 @@
-import React from 'react';
-import { Calendar, Clock, Play, ArrowRight } from 'lucide-react';
+import React, { useState } from 'react';
+import { ArrowRight, Calendar, Clock, Play, Trash2 } from 'lucide-react';
 import { useWorkspaceConfig } from '../lib/workspaceConfig.tsx';
-import type { ExamRecord } from '../shared/types.ts';
+import { apiFetch } from '../lib/api.ts';
+import type { ExamRecord, StudyTask } from '../shared/types.ts';
 
 interface SchedulePageProps {
   exams: ExamRecord[];
+  tasks: StudyTask[];
+  onRefreshTasks: () => Promise<void>;
   onStartExam: (examId: string) => void;
   onCreateExam: () => void;
 }
 
-export const SchedulePage: React.FC<SchedulePageProps> = ({ exams, onStartExam, onCreateExam }) => {
+export const SchedulePage: React.FC<SchedulePageProps> = ({ exams, tasks, onRefreshTasks, onStartExam, onCreateExam }) => {
   const { copy } = useWorkspaceConfig();
+  const [title, setTitle] = useState('');
+  const [dueOn, setDueOn] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(path: string, method: string, body?: unknown): Promise<boolean> {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+      await onRefreshTasks();
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'That was not saved. Try again.');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
   const scheduled = exams
     .filter((e) => e.status === 'scheduled' || e.status === 'open' || e.status === 'in_progress')
     .sort((a, b) => (a.scheduledStart ?? a.createdAt).localeCompare(b.scheduledStart ?? b.createdAt));
@@ -75,6 +97,41 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ exams, onStartExam, 
           ))}
         </div>
       )}
+
+      <section className="rounded-2xl border border-neutral-200 dark:border-white/[0.08] bg-white dark:bg-[#14151A] glass-tile p-5 space-y-4">
+        <h2 className="font-display text-lg font-semibold text-neutral-900 dark:text-white">Study plan</h2>
+        <form
+          className="flex flex-col sm:flex-row gap-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (await save('/api/study/tasks', 'POST', { title, dueOn: dueOn || null })) {
+              setTitle('');
+              setDueOn('');
+            }
+          }}
+        >
+          <input aria-label="Task" required maxLength={300} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Read chapter 4 on consideration" className="flex-1 rounded-xl border border-neutral-200 dark:border-white/10 bg-neutral-50 dark:bg-[#0D0E11] px-3.5 py-2.5 text-sm text-neutral-900 dark:text-white" />
+          <input aria-label="Due date" type="date" value={dueOn} onChange={(e) => setDueOn(e.target.value)} className="rounded-xl border border-neutral-200 dark:border-white/10 bg-neutral-50 dark:bg-[#0D0E11] px-3.5 py-2.5 text-sm text-neutral-900 dark:text-white dark:[color-scheme:dark]" />
+          <button type="submit" disabled={busy} className="rounded-xl bg-[#C2410C] hover:bg-[#EA580C] disabled:opacity-60 px-4 py-2.5 text-sm font-semibold text-white">Add</button>
+        </form>
+        {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
+        {tasks.length === 0 ? (
+          <p className="text-sm text-neutral-600 dark:text-neutral-400">Nothing planned yet.</p>
+        ) : (
+          <ul className="divide-y divide-neutral-200 dark:divide-white/[0.08]">
+            {tasks.map((t) => (
+              <li key={t.id} className="flex items-center gap-3 py-2.5 text-sm text-neutral-900 dark:text-white">
+                <label className="flex flex-1 min-w-0 items-center gap-3">
+                  <input type="checkbox" checked={t.done} disabled={busy} onChange={(e) => save(`/api/study/tasks/${t.id}`, 'PATCH', { done: e.target.checked })} className="h-5 w-5 shrink-0 accent-[#EA580C]" />
+                  <span className={`min-w-0 break-words ${t.done ? 'line-through opacity-60' : ''}`}>{t.title}</span>
+                </label>
+                {t.dueOn && <span className="text-xs text-neutral-600 dark:text-neutral-400 whitespace-nowrap">{new Date(`${t.dueOn}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>}
+                <button type="button" aria-label={`Delete ${t.title}`} disabled={busy} onClick={() => save(`/api/study/tasks/${t.id}`, 'DELETE')} className="p-2 text-neutral-500 hover:text-red-600"><Trash2 className="w-4 h-4" /></button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 };

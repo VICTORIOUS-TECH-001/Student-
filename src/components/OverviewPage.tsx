@@ -20,7 +20,7 @@ import type {
   ExamRecord,
   NotificationRecord,
   ReadingGroup,
-  SystemHealthStatus,
+  StudyOverview,
   UserProfile,
   WorkspaceTab,
 } from '../shared/types.ts';
@@ -31,7 +31,7 @@ interface OverviewPageProps {
   attempts: ExamAttempt[];
   groups: ReadingGroup[];
   notifications: NotificationRecord[];
-  health: SystemHealthStatus | null;
+  study: StudyOverview;
   onNavigate: (tab: WorkspaceTab) => void;
   onOpenCreateExam: () => void;
   onStartOrResumeExam: (examId: string) => void;
@@ -45,7 +45,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   attempts,
   groups,
   notifications,
-  health: _health,
+  study,
   onNavigate,
   onOpenCreateExam,
   onStartOrResumeExam,
@@ -57,20 +57,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const inProgressCount = attempts.filter((a) => a.status === 'in_progress').length;
   const completedAttempts = attempts.filter((a) => a.status === 'results_ready' || a.status === 'reviewed');
 
-  // Compute subject mastery dynamically from graded attempts + baseline curriculum progress
-  const subjectStats = [
-    { id: 'constitutional-law', name: 'Constitutional Law', fallback: 82 },
-    { id: 'contract-law', name: 'Contract Law', fallback: 76 },
-    { id: 'criminal-law', name: 'Criminal Law', fallback: 72 },
-  ].map((s) => {
-    const matching = completedAttempts.filter((a) => a.subjectName?.toLowerCase().includes(s.name.split(' ')[0].toLowerCase()));
-    const pct = matching.length
-      ? Math.round(matching.reduce((acc, item) => acc + (item.percentage ?? 0), 0) / matching.length)
-      : s.fallback;
-    return { ...s, pct };
-  });
-
-  const overallPct = Math.round(subjectStats.reduce((a, b) => a + b.pct, 0) / subjectStats.length);
+  // Fire Counsel's mastery record, averaged per course. Nothing is shown until something is marked.
+  const byCourse = new Map<string, number[]>();
+  for (const m of study.mastery) byCourse.set(m.course || m.topic, [...(byCourse.get(m.course || m.topic) ?? []), m.score]);
+  const mean = (values: number[]) => Math.round(values.reduce((a, b) => a + b, 0) / values.length);
+  const subjectStats = [...byCourse].map(([name, scores]) => ({ id: name, name, pct: mean(scores) })).slice(0, 5);
+  const overallPct = subjectStats.length ? mean(subjectStats.map((s) => s.pct)) : 0;
   const ringRadius = 42;
   const ringCirc = 2 * Math.PI * ringRadius;
   const ringOffset = ringCirc - (overallPct / 100) * ringCirc;
@@ -308,6 +300,20 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </div>
           </section>
 
+          {(study.reviewLoad.due > 0 || study.recommendations.length > 0) && (
+            <button
+              type="button"
+              onClick={() => onNavigate('coach')}
+              className="w-full text-left rounded-2xl border border-[#F97316]/40 bg-[#EA580C]/10 px-5 py-4 flex items-center justify-between gap-3"
+            >
+              <span className="text-sm text-neutral-900 dark:text-white">
+                <strong>Next for you: </strong>
+                {study.recommendations[0]?.title ?? `${study.reviewLoad.due} revision cards are due`}
+              </span>
+              <ArrowRight className="w-4 h-4 shrink-0 text-[#F97316]" />
+            </button>
+          )}
+
           {/* Learning Progress Card */}
           <section className="rounded-2xl border border-neutral-200 dark:border-white/[0.08] bg-white dark:bg-[#14151A] glass-tile p-5 sm:p-6">
             <div className="flex items-center justify-between gap-3 mb-5">
@@ -350,7 +356,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   </svg>
                   <div className="absolute inset-0 flex items-center justify-center">
                     <span className="font-mono-tabular text-2xl font-bold text-neutral-900 dark:text-white">
-                      {overallPct}%
+                      {subjectStats.length ? `${overallPct}%` : '–'}
                     </span>
                   </div>
                 </div>
@@ -359,6 +365,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
               {/* Subject Bars */}
               <div className="md:col-span-6 space-y-3.5">
+                {subjectStats.length === 0 && (
+                  <p className="text-sm text-neutral-600 dark:text-neutral-400">Your progress appears here after your first marked examination.</p>
+                )}
                 {subjectStats.map((subj, idx) => (
                   <div key={subj.id}>
                     <div className="flex items-center justify-between text-xs font-medium mb-1.5">
@@ -386,7 +395,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 </p>
                 <button
                   type="button"
-                  onClick={() => onNavigate('results')}
+                  onClick={() => onNavigate('coach')}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-200 dark:border-white/15 hover:border-[#F97316]/50 px-3.5 py-2 text-xs font-medium text-neutral-800 dark:text-neutral-200 whitespace-nowrap"
                 >
                   <span>View Progress</span>

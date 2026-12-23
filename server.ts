@@ -3,13 +3,14 @@ import express from 'express';
 import http from 'http';
 import path from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
-import { createServer as createViteServer } from 'vite';
 import { createApiApp, type AppEnv } from './src/server/apiApp.ts';
 import { verifySessionToken, getSigningSecret } from './src/server/security.ts';
 import { FireCounselRepository } from './src/server/db.ts';
+import { createNeonDriver } from './src/server/database.ts';
 import type { NotificationRecord, ReadingGroupMessage } from './src/shared/types.ts';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
+const db = createNeonDriver(process.env.DATABASE_URL);
 
 interface AuthedSocket {
   ws: WebSocket;
@@ -44,6 +45,12 @@ async function startServer() {
 
   const getEnv = (): AppEnv => ({
     DATABASE_URL: process.env.DATABASE_URL,
+    DB: db,
+    AI_API_KEY: process.env.AI_API_KEY,
+    AI_BASE_URL: process.env.AI_BASE_URL,
+    AI_DEFAULT_MODEL: process.env.AI_DEFAULT_MODEL,
+    AI_TIMEZONE: process.env.AI_TIMEZONE,
+    ALLOW_SAMPLE_SIGN_IN: process.env.ALLOW_SAMPLE_SIGN_IN,
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
     OPENAI_API_KEY: process.env.OPENAI_API_KEY,
     OPENAI_BASE_URL: process.env.OPENAI_BASE_URL,
@@ -52,7 +59,6 @@ async function startServer() {
     CF_API_TOKEN: process.env.CF_API_TOKEN,
     CF_AI_MODEL: process.env.CF_AI_MODEL,
     SESSION_SECRET: process.env.SESSION_SECRET,
-    ADMIN_SETUP_KEY: process.env.ADMIN_SETUP_KEY,
     RESEND_API_KEY: process.env.RESEND_API_KEY,
     EMAIL_FROM: process.env.EMAIL_FROM,
     APP_URL: process.env.APP_URL,
@@ -74,7 +80,7 @@ async function startServer() {
           clients.add(authed);
           ws.send(JSON.stringify({ event: 'auth:ok' }));
         } else if (data.type === 'join_group' && data.groupId && authed) {
-          const repo = new FireCounselRepository(process.env.DATABASE_URL);
+          const repo = new FireCounselRepository(db);
           const member = await repo.getGroupMembership(data.groupId, authed.userId);
           if (member) {
             authed.groupIds.add(data.groupId);
@@ -169,7 +175,7 @@ async function startServer() {
     } catch (err) {
       console.error('API bridge error:', err);
       if (!res.headersSent) {
-        res.status(500).json({ error: err instanceof Error ? err.message : 'Internal server error' });
+        res.status(500).json({ error: 'Something went wrong on our side. Try again in a moment.' });
       }
     }
   });
@@ -181,8 +187,9 @@ async function startServer() {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, allowedHosts: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);

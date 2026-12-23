@@ -23,6 +23,8 @@ import {
   X,
 } from 'lucide-react';
 import { FireCounselLogo } from './FireCounselLogo.tsx';
+import { SignInPage } from './SignInPage.tsx';
+import { apiFetch, closeSession, openSession } from '../lib/api.ts';
 import { DEFAULT_PUBLISHED_WORKSPACE_CONFIG } from '../shared/defaultConfig.ts';
 import type {
   AdminAuditLogRecord,
@@ -110,28 +112,17 @@ const COPY_GROUPS: Array<{
 ];
 
 export const AdminStudioApp: React.FC = () => {
-  const [adminToken, setAdminToken] = useState<string | null>(null);
   const [adminUser, setAdminUser] = useState<UserProfile | null>(null);
-  const [hasAdmin, setHasAdmin] = useState<boolean | null>(null);
-  const [requiresSetupKey, setRequiresSetupKey] = useState(false);
-
-  // Auth form state
-  const [identifier, setIdentifier] = useState('');
-  const [password, setPassword] = useState('');
-  const [setupEmail, setSetupEmail] = useState('');
-  const [setupUsername, setSetupUsername] = useState('');
-  const [setupFullName, setSetupFullName] = useState('');
-  const [setupKey, setSetupKey] = useState('');
+  const [checking, setChecking] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [authBusy, setAuthBusy] = useState(false);
 
   // Studio Data
   const [activeTab, setActiveTab] = useState<AdminTab>('copy');
   const [bundle, setBundle] = useState<AdminWorkspaceConfigBundle | null>(null);
   const [draft, setDraft] = useState<PublishedWorkspaceConfig>(DEFAULT_PUBLISHED_WORKSPACE_CONFIG);
   const [dirty, setDirty] = useState(false);
-  const [databaseMode, setDatabaseMode] = useState<'supabase_postgres' | 'neon_postgres' | 'preview_local'>('preview_local');
-  const [providers, setProviders] = useState({ gemini: false, openaiCompatible: false, cloudflareWorkersAi: false });
+  const [databaseMode, setDatabaseMode] = useState<'neon_postgres' | 'preview_local'>('preview_local');
+  const [providers, setProviders] = useState({ firecounsel: false, gemini: false, openaiCompatible: false, cloudflareWorkersAi: false });
   const [emailConfigured, setEmailConfigured] = useState(false);
 
   const [subjects, setSubjects] = useState<SubjectRecord[]>([]);
@@ -153,48 +144,33 @@ export const AdminStudioApp: React.FC = () => {
   const [editingExam, setEditingExam] = useState<ExamRecord | null>(null);
   const [editingGroup, setEditingGroup] = useState<ReadingGroup | null>(null);
 
-  const adminFetch = useCallback(
-    async <T = any>(path: string, options: RequestInit = {}): Promise<T> => {
-      const headers = new Headers(options.headers || {});
-      if (!headers.has('Content-Type') && options.body && typeof options.body === 'string') {
-        headers.set('Content-Type', 'application/json');
-      }
-      if (adminToken) {
-        headers.set('Authorization', `Bearer ${adminToken}`);
-      }
-      const res = await fetch(path, { ...options, headers });
-      const text = await res.text();
-      let data: any = {};
-      try {
-        data = text ? JSON.parse(text) : {};
-      } catch {
-        data = { error: text || `HTTP ${res.status}` };
-      }
-      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
-      return data as T;
-    },
-    [adminToken]
-  );
+  const adminFetch = apiFetch;
+
+  const enter = useCallback((user: UserProfile) => {
+    if (user.role === 'admin') {
+      setAuthError(null);
+      setAdminUser(user);
+    } else {
+      setAuthError(`${user.email} is not a Fire Counsel administrator.`);
+    }
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.add('dark');
-    void fetch('/api/admin/auth/status')
-      .then((r) => r.json())
-      .then((data) => {
-        setHasAdmin(Boolean(data.hasAdmin));
-        setRequiresSetupKey(Boolean(data.requiresSetupKey));
-      })
-      .catch(() => setHasAdmin(false));
-  }, []);
+    void openSession()
+      .then((user) => user && enter(user))
+      .catch((err) => setAuthError(err instanceof Error ? err.message : 'Sign-in failed'))
+      .finally(() => setChecking(false));
+  }, [enter]);
 
   const loadStudioData = useCallback(async () => {
-    if (!adminToken) return;
+    if (!adminUser) return;
     try {
       const [cfgRes, subjRes, srcRes, examRes, grpRes, usrRes, audRes] = await Promise.all([
         adminFetch<{
           bundle: AdminWorkspaceConfigBundle;
-          databaseMode: 'supabase_postgres' | 'neon_postgres' | 'preview_local';
-          providers: { gemini: boolean; openaiCompatible: boolean; cloudflareWorkersAi: boolean };
+          databaseMode: 'neon_postgres' | 'preview_local';
+          providers: { firecounsel: boolean; gemini: boolean; openaiCompatible: boolean; cloudflareWorkersAi: boolean };
           emailConfigured: boolean;
         }>('/api/admin/config'),
         adminFetch<{ subjects: SubjectRecord[] }>('/api/admin/subjects'),
@@ -219,56 +195,13 @@ export const AdminStudioApp: React.FC = () => {
     } catch (err) {
       setStatusBanner({ kind: 'err', text: err instanceof Error ? err.message : 'Failed to load Admin Studio data' });
     }
-  }, [adminToken, adminFetch]);
+  }, [adminUser]);
 
   useEffect(() => {
-    if (adminToken) {
+    if (adminUser) {
       void loadStudioData();
     }
-  }, [adminToken, loadStudioData]);
-
-  async function handleAdminSetup(e: React.FormEvent) {
-    e.preventDefault();
-    setAuthError(null);
-    setAuthBusy(true);
-    try {
-      const res = await adminFetch<{ token: string; user: UserProfile }>('/api/admin/auth/setup', {
-        method: 'POST',
-        body: JSON.stringify({
-          email: setupEmail,
-          username: setupUsername,
-          fullName: setupFullName,
-          password,
-          setupKey: setupKey || undefined,
-        }),
-      });
-      setHasAdmin(true);
-      setAdminToken(res.token);
-      setAdminUser(res.user);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Unable to initialize administrator account');
-    } finally {
-      setAuthBusy(false);
-    }
-  }
-
-  async function handleAdminLogin(e: React.FormEvent) {
-    e.preventDefault();
-    setAuthError(null);
-    setAuthBusy(true);
-    try {
-      const res = await adminFetch<{ token: string; user: UserProfile }>('/api/admin/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ identifier, password }),
-      });
-      setAdminToken(res.token);
-      setAdminUser(res.user);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign-in failed');
-    } finally {
-      setAuthBusy(false);
-    }
-  }
+  }, [adminUser, loadStudioData]);
 
   function updateCopyField(key: keyof WorkspaceCopy, value: string) {
     setDraft((prev) => ({ ...prev, copy: { ...prev.copy, [key]: value } }));
@@ -560,134 +493,16 @@ export const AdminStudioApp: React.FC = () => {
     })).filter((g) => g.fields.length > 0);
   }, [copyFilter, draft.copy]);
 
-  // Isolated Admin Studio Auth Screen
-  if (!adminToken || !adminUser) {
+  if (!adminUser) {
+    if (checking) return <div className="min-h-screen glass-tile-canvas flex items-center justify-center text-sm text-neutral-300" role="status">Checking your sign-in...</div>;
     return (
-      <div className="min-h-screen glass-tile-canvas text-white flex items-center justify-center p-4">
-        <div className="w-full max-w-md rounded-2xl border glass-tile p-7 space-y-6">
-          <div className="flex items-center gap-3">
-            <FireCounselLogo className="w-11 h-11" />
-            <div>
-              <h1 className="font-display text-xl font-semibold text-white">Fire Counsel Admin Studio</h1>
-              <p className="text-xs text-neutral-400">
-                Dedicated governance console · Route <span className="font-mono-tabular text-[#FB923C]">/admin-studio</span>
-              </p>
-            </div>
-          </div>
-
-          {hasAdmin === null ? (
-            <div className="text-xs text-neutral-400 py-6 text-center">Checking studio initialization...</div>
-          ) : !hasAdmin ? (
-            <form onSubmit={handleAdminSetup} className="space-y-3.5">
-              <div className="rounded-xl border border-[#F97316]/30 bg-[#EA580C]/10 p-3 text-xs text-neutral-200 leading-relaxed">
-                No administrator exists yet. Create the master Admin Studio account to manage workspace copy, AI routing, and database publishing.
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-neutral-300 mb-1">Full Name</label>
-                <input
-                  type="text"
-                  required
-                  value={setupFullName}
-                  onChange={(e) => setSetupFullName(e.target.value)}
-                  placeholder="e.g. Studio Administrator"
-                  className="w-full rounded-xl border border-white/10 bg-[#07080B] px-3.5 py-2.5 text-sm text-white"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-xs font-medium text-neutral-300 mb-1">Admin Email</label>
-                  <input
-                    type="email"
-                    required
-                    value={setupEmail}
-                    onChange={(e) => setSetupEmail(e.target.value)}
-                    placeholder="admin@domain.com"
-                    className="w-full rounded-xl border border-white/10 bg-[#07080B] px-3.5 py-2.5 text-sm text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-neutral-300 mb-1">Username</label>
-                  <input
-                    type="text"
-                    required
-                    value={setupUsername}
-                    onChange={(e) => setSetupUsername(e.target.value)}
-                    placeholder="masteradmin"
-                    className="w-full rounded-xl border border-white/10 bg-[#07080B] px-3.5 py-2.5 text-sm text-white"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-neutral-300 mb-1">Password (min 10 chars)</label>
-                <input
-                  type="password"
-                  required
-                  minLength={10}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-[#07080B] px-3.5 py-2.5 text-sm text-white"
-                />
-              </div>
-              {requiresSetupKey && (
-                <div>
-                  <label className="block text-xs font-medium text-neutral-300 mb-1">ADMIN_SETUP_KEY</label>
-                  <input
-                    type="password"
-                    required
-                    value={setupKey}
-                    onChange={(e) => setSetupKey(e.target.value)}
-                    className="w-full rounded-xl border border-white/10 bg-[#07080B] px-3.5 py-2.5 text-sm text-white"
-                  />
-                </div>
-              )}
-              {authError && <div className="text-xs text-red-400">{authError}</div>}
-              <button
-                type="submit"
-                disabled={authBusy}
-                className="w-full rounded-xl bg-[#EA580C] hover:bg-[#F97316] py-2.5 text-sm font-semibold text-white transition-colors"
-              >
-                {authBusy ? 'Initializing Studio...' : 'Create Master Admin & Enter Studio'}
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={handleAdminLogin} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-medium text-neutral-300 mb-1">Admin Email or Username</label>
-                <input
-                  type="text"
-                  required
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-[#07080B] px-3.5 py-2.5 text-sm text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-neutral-300 mb-1">Password</label>
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-[#07080B] px-3.5 py-2.5 text-sm text-white"
-                />
-              </div>
-              {authError && <div className="text-xs text-red-400">{authError}</div>}
-              <button
-                type="submit"
-                disabled={authBusy}
-                className="w-full rounded-xl bg-[#EA580C] hover:bg-[#F97316] py-2.5 text-sm font-semibold text-white transition-colors"
-              >
-                {authBusy ? 'Authenticating...' : 'Sign In to Admin Studio'}
-              </button>
-            </form>
-          )}
-
-          <div className="pt-3 border-t border-white/[0.08] flex items-center gap-2 text-[11px] text-neutral-500">
-            <ShieldCheck className="w-4 h-4 text-[#F97316] shrink-0" />
-            <span>Isolated governance origin path. Student workspace contains zero links to Admin Studio.</span>
-          </div>
-        </div>
-      </div>
+      <SignInPage
+        key={authError}
+        title="Fire Counsel Admin Studio"
+        intro="Sign in with your Fire Counsel administrator account."
+        initialError={authError}
+        onSignedIn={enter}
+      />
     );
   }
 
@@ -701,7 +516,7 @@ export const AdminStudioApp: React.FC = () => {
             <div className="flex items-center gap-2">
               <span className="font-display text-lg font-semibold text-white">Fire Counsel Admin Studio</span>
               <span className="text-[11px] font-mono-tabular px-2 py-0.5 rounded-md border border-white/10 bg-white/[0.04] text-neutral-300">
-                v{bundle?.version ?? 1} · {databaseMode === 'supabase_postgres' ? 'Supabase DB' : databaseMode === 'neon_postgres' ? 'Neon DB' : 'Preview DB'}
+                v{bundle?.version ?? 1} · {databaseMode === 'neon_postgres' ? 'Neon DB' : 'Preview DB'}
               </span>
               {dirty && (
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30">
@@ -746,7 +561,7 @@ export const AdminStudioApp: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              setAdminToken(null);
+              void closeSession();
               setAdminUser(null);
             }}
             className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 px-3 py-2 text-xs text-neutral-400 hover:text-white"
@@ -911,6 +726,7 @@ export const AdminStudioApp: React.FC = () => {
                     className="w-full rounded-xl border border-white/10 bg-[#06070A] px-3 py-2 text-xs text-white"
                   >
                     <option value="auto">Automatic Failover Chain (Recommended)</option>
+                    <option value="firecounsel">Fire Counsel AI Primary</option>
                     <option value="gemini">Google Gemini Primary</option>
                     <option value="cloudflare">Cloudflare Workers AI Primary</option>
                     <option value="openai">OpenAI-Compatible Primary</option>
@@ -926,7 +742,7 @@ export const AdminStudioApp: React.FC = () => {
                         className="flex items-center justify-between rounded-xl border border-white/10 bg-[#08090D] px-3 py-2 text-xs"
                       >
                         <span className="font-semibold capitalize">
-                          {idx + 1}. {prov === 'openai' ? 'OpenAI-Compatible' : prov === 'cloudflare' ? 'Cloudflare Workers AI' : 'Google Gemini'}
+                          {idx + 1}. {prov === 'firecounsel' ? 'Fire Counsel AI' : prov === 'openai' ? 'OpenAI-Compatible' : prov === 'cloudflare' ? 'Cloudflare Workers AI' : 'Google Gemini'}
                         </span>
                         <div className="flex items-center gap-2">
                           <label className="flex items-center gap-1.5 text-[11px] text-neutral-400">
@@ -1047,10 +863,11 @@ export const AdminStudioApp: React.FC = () => {
                     Cloudflare Secrets / Environment Status
                   </div>
                   {[
+                    { label: 'AI_API_KEY (Fire Counsel AI)', ok: providers.firecounsel },
                     { label: 'GEMINI_API_KEY', ok: providers.gemini },
                     { label: 'Cloudflare AI Binding / Token', ok: providers.cloudflareWorkersAi },
                     { label: 'OPENAI_API_KEY', ok: providers.openaiCompatible },
-                    { label: 'DATABASE_URL (Supabase / PostgreSQL)', ok: databaseMode === 'supabase_postgres' || databaseMode === 'neon_postgres' },
+                    { label: 'DATABASE_URL (Fire Counsel, Neon)', ok: databaseMode === 'neon_postgres' },
                     { label: 'RESEND_API_KEY', ok: emailConfigured },
                   ].map((s) => (
                     <div key={s.label} className="flex items-center justify-between text-xs">
@@ -1449,12 +1266,13 @@ export const AdminStudioApp: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <select
                         value={u.role}
+                        disabled={u.role === 'admin'}
                         onChange={(e) => handleRoleChange(u.id, e.target.value as UserProfile['role'])}
                         className="rounded-lg border border-white/10 bg-[#050608] px-2.5 py-1 text-xs text-white"
                       >
                         <option value="student">Student</option>
                         <option value="lecturer">Lecturer</option>
-                        <option value="admin">Admin</option>
+                        {u.role === 'admin' && <option value="admin">Admin (set in Firebase)</option>}
                       </select>
                       {u.id !== adminUser.id && (
                         <button

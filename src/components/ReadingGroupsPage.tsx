@@ -24,7 +24,7 @@ import {
   Info,
   BookOpen,
 } from 'lucide-react';
-import { apiFetch, getAuthToken } from '../lib/api.ts';
+import { apiFetch, authorizedFetch, getAuthToken } from '../lib/api.ts';
 import { useWorkspaceConfig } from '../lib/workspaceConfig.tsx';
 import type {
   KnowledgeSource,
@@ -380,17 +380,10 @@ export const ReadingGroupsPage: React.FC<ReadingGroupsPageProps> = ({
 
   async function handleDownloadGroupFile(fileId: string, filename: string) {
     if (!detail) return;
-    const token = getAuthToken();
-    if (!token) {
-      setActionMsg('Please sign in again to download group files.');
-      return;
-    }
     setDownloadingFileId(fileId);
     setActionMsg(null);
     try {
-      const res = await fetch(`/api/reading-groups/${detail.group.id}/files/${fileId}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await authorizedFetch(`/api/reading-groups/${detail.group.id}/files/${fileId}`);
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error || 'File has expired or could not be downloaded.');
@@ -444,7 +437,6 @@ export const ReadingGroupsPage: React.FC<ReadingGroupsPageProps> = ({
           setDocBusy(false);
           return;
         }
-        const token = getAuthToken();
         const formData = new FormData();
         formData.append('file', selectedBinaryFile);
         formData.append('caption', docCaption);
@@ -452,9 +444,8 @@ export const ReadingGroupsPage: React.FC<ReadingGroupsPageProps> = ({
         formData.append('createPost', String(docAlsoCreatePost));
         if (replyTo?.id) formData.append('replyToId', replyTo.id);
 
-        const res = await fetch(`/api/reading-groups/${detail.group.id}/files`, {
+        const res = await authorizedFetch(`/api/reading-groups/${detail.group.id}/files`, {
           method: 'POST',
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
           body: formData,
         });
         const data = await res.json().catch(() => ({}));

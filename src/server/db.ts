@@ -1,5 +1,6 @@
-import { neon } from '@neondatabase/serverless';
-import postgres from 'postgres';
+import type { DatabaseDriver, SqlTagFn } from './database.ts';
+import { updateFireCounselProfile } from './fireCounselAccount.ts';
+import { LIBRARY_PREFIX, SharedLibrary } from './fireCounselLibrary.ts';
 import type {
   UserProfile,
   SubjectRecord,
@@ -30,7 +31,7 @@ import type {
   AdminAuditLogRecord,
 } from '../shared/types.ts';
 import { DEFAULT_PUBLISHED_WORKSPACE_CONFIG } from '../shared/defaultConfig.ts';
-import { hashPassword, generateId } from './security.ts';
+import { generateId } from './security.ts';
 import {
   SEED_SUBJECTS,
   SEED_KNOWLEDGE_SOURCES,
@@ -47,10 +48,6 @@ import {
   DEFAULT_PREFS,
 } from './seedData.ts';
 
-export interface StoredUser extends UserProfile {
-  passwordHash: string;
-}
-
 interface StoredGroupChatFile {
   id: string;
   groupId: string;
@@ -66,7 +63,7 @@ interface StoredGroupChatFile {
 
 interface PreviewStore {
   initialized: boolean;
-  users: StoredUser[];
+  users: UserProfile[];
   subjects: SubjectRecord[];
   sources: KnowledgeSource[];
   directShares: DirectSharedMaterial[];
@@ -91,12 +88,8 @@ interface PreviewStore {
   workspaceConfig: AdminWorkspaceConfigBundle;
 }
 
-type SqlTagFn = (strings: TemplateStringsArray, ...params: unknown[]) => Promise<Record<string, any>[]>;
-
 const globalForStore = globalThis as unknown as {
   __fireCounselStore?: PreviewStore;
-  __neonBootstrapped?: boolean;
-  __pgClients?: Map<string, ReturnType<typeof postgres>>;
 };
 
 function decodeBytea(val: unknown): Uint8Array {
@@ -152,782 +145,87 @@ function getPreviewStore(): PreviewStore {
 
 export class FireCounselRepository {
   private sql: SqlTagFn | null;
-  public readonly mode: 'supabase_postgres' | 'neon_postgres' | 'preview_local';
+  private library: SharedLibrary | null;
+  public readonly mode: 'neon_postgres' | 'preview_local';
 
-  constructor(databaseUrl?: string) {
-    const trimmed = databaseUrl?.trim();
-    if (trimmed && trimmed.startsWith('postgres')) {
-      if (trimmed.includes('neon.tech')) {
-        this.sql = neon(trimmed) as unknown as SqlTagFn;
-        this.mode = 'neon_postgres';
-      } else {
-        if (!globalForStore.__pgClients) {
-          globalForStore.__pgClients = new Map();
-        }
-        let client = globalForStore.__pgClients.get(trimmed);
-        if (!client) {
-          const needsSsl =
-            !trimmed.includes('localhost') &&
-            !trimmed.includes('127.0.0.1') &&
-            !trimmed.includes('sslmode=disable');
-          client = postgres(trimmed, {
-            ssl: needsSsl ? 'require' : false,
-            prepare: false,
-            max: 5,
-            idle_timeout: 20,
-            connect_timeout: 15,
-          });
-          globalForStore.__pgClients.set(trimmed, client);
-        }
-        this.sql = client as unknown as SqlTagFn;
-        this.mode = 'supabase_postgres';
-      }
-    } else {
-      this.sql = null;
-      this.mode = 'preview_local';
-    }
+  constructor(private readonly driver?: DatabaseDriver | null) {
+    this.sql = driver?.sql ?? null;
+    this.library = driver ? new SharedLibrary(driver) : null;
+    this.mode = driver ? 'neon_postgres' : 'preview_local';
   }
 
+  // Tables are created once by db/schema.sql, never while serving a request.
   async ensureInitialized(): Promise<void> {
-    if (!this.sql) {
-      const store = getPreviewStore();
-      if (!store.initialized) {
-        const hillaryHash = await hashPassword('FireCounsel2026!');
-        const chidiHash = await hashPassword('FireCounsel2026!');
-        store.users = [
-          {
-            id: 'user-hillary',
-            email: 'mmakahillary12@gmail.com',
-            username: 'mhillary',
-            fullName: 'Mmaka Hillary',
-            institution: 'University of Nigeria, Nsukka',
-            academicLevel: '200 Level',
-            avatarUrl: '/src/assets/images/avatar_student_hillary_1797122510360.jpg',
-            role: 'student',
-            passwordHash: hillaryHash,
-          },
-          {
-            id: 'user-chidi',
-            email: 'chidi.okafor@unn.edu.ng',
-            username: 'cokafor',
-            fullName: 'Chidi Okafor',
-            institution: 'University of Nigeria, Nsukka',
-            academicLevel: '200 Level',
-            role: 'student',
-            passwordHash: chidiHash,
-          },
-        ];
-        store.initialized = true;
-      }
-      return;
-    }
-
-    if (globalForStore.__neonBootstrapped) return;
-
-    // Bootstrap core Neon schema idempotently
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS users (
-        id TEXT PRIMARY KEY,
-        email TEXT NOT NULL UNIQUE,
-        username TEXT NOT NULL UNIQUE,
-        full_name TEXT NOT NULL,
-        institution TEXT NOT NULL DEFAULT 'University of Nigeria, Nsukka',
-        academic_level TEXT NOT NULL DEFAULT '200 Level',
-        avatar_url TEXT,
-        password_hash TEXT NOT NULL,
-        role TEXT NOT NULL DEFAULT 'student',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS subjects (
-        id TEXT PRIMARY KEY,
-        code TEXT NOT NULL,
-        name TEXT NOT NULL,
-        jurisdiction TEXT NOT NULL DEFAULT 'Nigeria',
-        description TEXT NOT NULL DEFAULT ''
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS knowledge_sources (
-        id TEXT PRIMARY KEY,
-        subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
-        parent_id TEXT,
-        source_type TEXT NOT NULL,
-        title TEXT NOT NULL,
-        citation TEXT,
-        court TEXT,
-        year INTEGER,
-        jurisdiction TEXT NOT NULL DEFAULT 'Nigeria',
-        content_full TEXT NOT NULL,
-        content_summary TEXT NOT NULL,
-        coverage_completeness TEXT NOT NULL DEFAULT 'full',
-        verification_status TEXT NOT NULL DEFAULT 'verified',
-        visibility TEXT NOT NULL DEFAULT 'public',
-        owner_id TEXT,
-        keywords TEXT[] NOT NULL DEFAULT '{}',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS shared_materials_direct (
-        id TEXT PRIMARY KEY,
-        source_id TEXT NOT NULL REFERENCES knowledge_sources(id) ON DELETE CASCADE,
-        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        recipient_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        permission TEXT NOT NULL DEFAULT 'read',
-        note TEXT,
-        revoked_at TIMESTAMPTZ,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS exams (
-        id TEXT PRIMARY KEY,
-        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        title TEXT NOT NULL,
-        subject_id TEXT NOT NULL REFERENCES subjects(id),
-        academic_level TEXT NOT NULL DEFAULT '200 Level',
-        jurisdiction TEXT NOT NULL DEFAULT 'Nigeria',
-        description TEXT NOT NULL DEFAULT '',
-        instructions TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'draft',
-        duration_minutes INTEGER NOT NULL,
-        total_marks NUMERIC(8,2) NOT NULL,
-        pass_mark NUMERIC(8,2) NOT NULL DEFAULT 50,
-        difficulty TEXT NOT NULL DEFAULT 'mixed',
-        question_formats JSONB NOT NULL DEFAULT '["essay","problem"]',
-        marking_mode TEXT NOT NULL DEFAULT 'database',
-        custom_rubric_text TEXT,
-        custom_rubric_filename TEXT,
-        ai_provider_preference TEXT NOT NULL DEFAULT 'auto',
-        allow_hints BOOLEAN NOT NULL DEFAULT false,
-        randomize_questions BOOLEAN NOT NULL DEFAULT false,
-        free_navigation BOOLEAN NOT NULL DEFAULT true,
-        scheduled_start TIMESTAMPTZ,
-        availability_end TIMESTAMPTZ,
-        frozen_snapshot JSONB,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS exam_source_selections (
-        id TEXT PRIMARY KEY,
-        exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-        source_id TEXT NOT NULL,
-        source_type TEXT NOT NULL,
-        label TEXT NOT NULL,
-        assessment_focus TEXT,
-        content_hash TEXT NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS exam_questions (
-        id TEXT PRIMARY KEY,
-        exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-        question_order INTEGER NOT NULL,
-        question_type TEXT NOT NULL,
-        question_text TEXT NOT NULL,
-        marks NUMERIC(8,2) NOT NULL,
-        expected_outcomes JSONB NOT NULL DEFAULT '[]',
-        source_references JSONB NOT NULL DEFAULT '[]',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS exam_rubrics (
-        id TEXT PRIMARY KEY,
-        exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-        question_id TEXT NOT NULL REFERENCES exam_questions(id) ON DELETE CASCADE,
-        version INTEGER NOT NULL DEFAULT 1,
-        rubric_json JSONB NOT NULL,
-        source_references JSONB NOT NULL DEFAULT '[]',
-        status TEXT NOT NULL DEFAULT 'draft',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS exam_attempts (
-        id TEXT PRIMARY KEY,
-        exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        status TEXT NOT NULL DEFAULT 'not_started',
-        started_at TIMESTAMPTZ,
-        deadline_at TIMESTAMPTZ,
-        submitted_at TIMESTAMPTZ,
-        submitted_snapshot JSONB,
-        total_awarded_marks NUMERIC(8,2),
-        percentage NUMERIC(5,2),
-        grade_label TEXT,
-        passed BOOLEAN,
-        grading_error TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS exam_answers (
-        id TEXT PRIMARY KEY,
-        attempt_id TEXT NOT NULL REFERENCES exam_attempts(id) ON DELETE CASCADE,
-        question_id TEXT NOT NULL REFERENCES exam_questions(id) ON DELETE CASCADE,
-        answer_text TEXT NOT NULL DEFAULT '',
-        flagged_for_review BOOLEAN NOT NULL DEFAULT false,
-        answer_revision INTEGER NOT NULL DEFAULT 1,
-        saved_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        UNIQUE (attempt_id, question_id)
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS exam_answer_files (
-        id TEXT PRIMARY KEY,
-        attempt_id TEXT NOT NULL REFERENCES exam_attempts(id) ON DELETE CASCADE,
-        question_id TEXT NOT NULL REFERENCES exam_questions(id) ON DELETE CASCADE,
-        filename TEXT NOT NULL,
-        mime_type TEXT NOT NULL,
-        size_bytes INTEGER NOT NULL,
-        data_url TEXT NOT NULL,
-        transcription_text TEXT,
-        transcription_confidence NUMERIC(5,2),
-        low_confidence_flagged BOOLEAN NOT NULL DEFAULT false,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS exam_grading_jobs (
-        id TEXT PRIMARY KEY,
-        attempt_id TEXT NOT NULL REFERENCES exam_attempts(id) ON DELETE CASCADE,
-        idempotency_key TEXT NOT NULL UNIQUE,
-        status TEXT NOT NULL DEFAULT 'queued',
-        attempts_count INTEGER NOT NULL DEFAULT 0,
-        last_error TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS exam_grading_results (
-        id TEXT PRIMARY KEY,
-        attempt_id TEXT NOT NULL REFERENCES exam_attempts(id) ON DELETE CASCADE,
-        question_id TEXT NOT NULL REFERENCES exam_questions(id) ON DELETE CASCADE,
-        awarded_marks NUMERIC(8,2) NOT NULL,
-        maximum_marks NUMERIC(8,2) NOT NULL,
-        feedback_json JSONB NOT NULL,
-        confidence NUMERIC(5,2) NOT NULL,
-        review_required BOOLEAN NOT NULL DEFAULT false,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS reading_groups (
-        id TEXT PRIMARY KEY,
-        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        name TEXT NOT NULL,
-        description TEXT NOT NULL DEFAULT '',
-        subject_id TEXT,
-        topics JSONB NOT NULL DEFAULT '[]',
-        institution TEXT NOT NULL DEFAULT '',
-        academic_level TEXT NOT NULL DEFAULT '',
-        privacy TEXT NOT NULL DEFAULT 'private',
-        join_policy TEXT NOT NULL DEFAULT 'invitation_only',
-        rules TEXT NOT NULL DEFAULT '',
-        cover_image TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS reading_group_members (
-        group_id TEXT NOT NULL REFERENCES reading_groups(id) ON DELETE CASCADE,
-        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        role TEXT NOT NULL DEFAULT 'member',
-        muted BOOLEAN NOT NULL DEFAULT false,
-        joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        PRIMARY KEY (group_id, user_id)
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS reading_group_invitations (
-        id TEXT PRIMARY KEY,
-        group_id TEXT NOT NULL REFERENCES reading_groups(id) ON DELETE CASCADE,
-        invited_by TEXT NOT NULL,
-        invitee_email TEXT,
-        invitee_user_id TEXT,
-        token TEXT NOT NULL UNIQUE,
-        max_uses INTEGER NOT NULL DEFAULT 10,
-        uses_count INTEGER NOT NULL DEFAULT 0,
-        expires_at TIMESTAMPTZ NOT NULL,
-        revoked_at TIMESTAMPTZ,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS reading_group_join_requests (
-        id TEXT PRIMARY KEY,
-        group_id TEXT NOT NULL REFERENCES reading_groups(id) ON DELETE CASCADE,
-        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        message TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'pending',
-        reviewed_by TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS reading_group_posts (
-        id TEXT PRIMARY KEY,
-        group_id TEXT NOT NULL REFERENCES reading_groups(id) ON DELETE CASCADE,
-        author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        title TEXT NOT NULL,
-        body TEXT NOT NULL,
-        pinned BOOLEAN NOT NULL DEFAULT false,
-        source_id TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS reading_group_post_replies (
-        id TEXT PRIMARY KEY,
-        post_id TEXT NOT NULL REFERENCES reading_group_posts(id) ON DELETE CASCADE,
-        author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        body TEXT NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS reading_group_chat_files (
-        id TEXT PRIMARY KEY,
-        group_id TEXT NOT NULL REFERENCES reading_groups(id) ON DELETE CASCADE,
-        uploaded_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        filename TEXT NOT NULL,
-        mime_type TEXT NOT NULL,
-        size_bytes INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 10485760),
-        file_data BYTEA NOT NULL,
-        expires_at TIMESTAMPTZ NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE INDEX IF NOT EXISTS idx_group_chat_files_group_exp ON reading_group_chat_files(group_id, expires_at);
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS reading_group_messages (
-        id TEXT PRIMARY KEY,
-        group_id TEXT NOT NULL REFERENCES reading_groups(id) ON DELETE CASCADE,
-        sender_id TEXT NOT NULL,
-        body TEXT NOT NULL,
-        reply_to_id TEXT,
-        attachment_source_id TEXT,
-        attachment_file_id TEXT,
-        attachment_file_name TEXT,
-        attachment_file_mime_type TEXT,
-        attachment_file_size_bytes INTEGER,
-        attachment_file_expires_at TIMESTAMPTZ,
-        is_ai_assistant BOOLEAN NOT NULL DEFAULT false,
-        edited_at TIMESTAMPTZ,
-        deleted_at TIMESTAMPTZ,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`ALTER TABLE reading_group_messages ADD COLUMN IF NOT EXISTS attachment_file_id TEXT;`;
-    await this.sql`ALTER TABLE reading_group_messages ADD COLUMN IF NOT EXISTS attachment_file_name TEXT;`;
-    await this.sql`ALTER TABLE reading_group_messages ADD COLUMN IF NOT EXISTS attachment_file_mime_type TEXT;`;
-    await this.sql`ALTER TABLE reading_group_messages ADD COLUMN IF NOT EXISTS attachment_file_size_bytes INTEGER;`;
-    await this.sql`ALTER TABLE reading_group_messages ADD COLUMN IF NOT EXISTS attachment_file_expires_at TIMESTAMPTZ;`;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS reading_group_shared_materials (
-        id TEXT PRIMARY KEY,
-        group_id TEXT NOT NULL REFERENCES reading_groups(id) ON DELETE CASCADE,
-        source_id TEXT NOT NULL REFERENCES knowledge_sources(id) ON DELETE CASCADE,
-        shared_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        description TEXT NOT NULL DEFAULT '',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS reading_group_topics (
-        id TEXT PRIMARY KEY,
-        group_id TEXT NOT NULL REFERENCES reading_groups(id) ON DELETE CASCADE,
-        title TEXT NOT NULL,
-        target_date TIMESTAMPTZ,
-        completed_by_users JSONB NOT NULL DEFAULT '[]',
-        created_by TEXT NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS reading_group_events (
-        id TEXT PRIMARY KEY,
-        group_id TEXT NOT NULL REFERENCES reading_groups(id) ON DELETE CASCADE,
-        title TEXT NOT NULL,
-        description TEXT NOT NULL DEFAULT '',
-        event_type TEXT NOT NULL DEFAULT 'reading_session',
-        starts_at TIMESTAMPTZ NOT NULL,
-        exam_id TEXT,
-        created_by TEXT NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS reading_group_reports (
-        id TEXT PRIMARY KEY,
-        group_id TEXT NOT NULL REFERENCES reading_groups(id) ON DELETE CASCADE,
-        reporter_id TEXT NOT NULL,
-        target_type TEXT NOT NULL,
-        target_id TEXT NOT NULL,
-        reason TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'open',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS notifications (
-        id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        type TEXT NOT NULL,
-        title TEXT NOT NULL,
-        body TEXT NOT NULL,
-        target_type TEXT,
-        target_id TEXT,
-        read_at TIMESTAMPTZ,
-        idempotency_key TEXT UNIQUE,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS notification_preferences (
-        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-        email_enabled BOOLEAN NOT NULL DEFAULT true,
-        exam_reminders BOOLEAN NOT NULL DEFAULT true,
-        results_ready BOOLEAN NOT NULL DEFAULT true,
-        group_chat_mode TEXT NOT NULL DEFAULT 'digest',
-        group_discussions BOOLEAN NOT NULL DEFAULT true,
-        shared_materials BOOLEAN NOT NULL DEFAULT true,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS notification_delivery_jobs (
-        id TEXT PRIMARY KEY,
-        notification_id TEXT NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
-        channel TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'queued',
-        attempts_count INTEGER NOT NULL DEFAULT 0,
-        last_error TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS audit_logs (
-        id TEXT PRIMARY KEY,
-        actor_id TEXT,
-        action TEXT NOT NULL,
-        resource_type TEXT NOT NULL,
-        resource_id TEXT NOT NULL,
-        details JSONB NOT NULL DEFAULT '{}',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-    await this.sql`
-      CREATE TABLE IF NOT EXISTS workspace_config (
-        id TEXT PRIMARY KEY DEFAULT 'global',
-        version INTEGER NOT NULL DEFAULT 1,
-        draft_config JSONB NOT NULL,
-        published_config JSONB NOT NULL,
-        published_at TIMESTAMPTZ,
-        updated_by TEXT,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `;
-
-    // Seed initial subjects & curriculum idempotently if empty
-    const existingSubj = await this.sql`SELECT COUNT(*)::int AS cnt FROM subjects`;
-    if ((existingSubj[0]?.cnt ?? 0) === 0) {
-      const hillaryHash = await hashPassword('FireCounsel2026!');
-      const chidiHash = await hashPassword('FireCounsel2026!');
-      await this.sql`
-        INSERT INTO users (id, email, username, full_name, institution, academic_level, avatar_url, password_hash, role)
-        VALUES
-          ('user-hillary', 'mmakahillary12@gmail.com', 'mhillary', 'Mmaka Hillary', 'University of Nigeria, Nsukka', '200 Level', '/src/assets/images/avatar_student_hillary_1797122510360.jpg', ${hillaryHash}, 'student'),
-          ('user-chidi', 'chidi.okafor@unn.edu.ng', 'cokafor', 'Chidi Okafor', 'University of Nigeria, Nsukka', '200 Level', NULL, ${chidiHash}, 'student')
-        ON CONFLICT (id) DO NOTHING;
-      `;
-
-      for (const s of SEED_SUBJECTS) {
-        await this.sql`
-          INSERT INTO subjects (id, code, name, jurisdiction, description)
-          VALUES (${s.id}, ${s.code}, ${s.name}, ${s.jurisdiction}, ${s.description})
-          ON CONFLICT (id) DO NOTHING;
-        `;
-      }
-
-      for (const k of SEED_KNOWLEDGE_SOURCES) {
-        await this.sql`
-          INSERT INTO knowledge_sources (
-            id, subject_id, parent_id, source_type, title, citation, court, year,
-            jurisdiction, content_full, content_summary, coverage_completeness,
-            verification_status, visibility, owner_id, keywords
-          ) VALUES (
-            ${k.id}, ${k.subjectId}, ${k.parentId ?? null}, ${k.sourceType}, ${k.title},
-            ${k.citation ?? null}, ${k.court ?? null}, ${k.year ?? null},
-            ${k.jurisdiction}, ${k.contentFull}, ${k.contentSummary}, ${k.coverageCompleteness},
-            ${k.verificationStatus}, ${k.visibility}, ${k.ownerId ?? null}, ${k.keywords}
-          )
-          ON CONFLICT (id) DO NOTHING;
-        `;
-      }
-
-      for (const ex of SEED_EXAMS) {
-        await this.sql`
-          INSERT INTO exams (
-            id, owner_id, title, subject_id, academic_level, jurisdiction, description, instructions,
-            status, duration_minutes, total_marks, pass_mark, difficulty, question_formats,
-            marking_mode, ai_provider_preference, scheduled_start, availability_end
-          ) VALUES (
-            ${ex.id}, ${ex.ownerId}, ${ex.title}, ${ex.subjectId}, ${ex.academicLevel},
-            ${ex.jurisdiction}, ${ex.description}, ${ex.instructions}, ${ex.status},
-            ${ex.durationMinutes}, ${ex.totalMarks}, ${ex.passMark}, ${ex.difficulty},
-            ${JSON.stringify(ex.questionFormats)}::jsonb, ${ex.markingMode}, ${ex.aiProviderPreference},
-            ${ex.scheduledStart ?? null}, ${ex.availabilityEnd ?? null}
-          )
-          ON CONFLICT (id) DO NOTHING;
-        `;
-        for (const sel of ex.selections) {
-          await this.sql`
-            INSERT INTO exam_source_selections (id, exam_id, source_id, source_type, label, content_hash)
-            VALUES (${generateId('sel')}, ${ex.id}, ${sel.sourceId}, ${sel.sourceType}, ${sel.label}, 'seed')
-            ON CONFLICT DO NOTHING;
-          `;
-        }
-        for (const q of ex.questions) {
-          await this.sql`
-            INSERT INTO exam_questions (id, exam_id, question_order, question_type, question_text, marks, expected_outcomes, source_references)
-            VALUES (
-              ${q.id}, ${ex.id}, ${q.questionOrder}, ${q.questionType}, ${q.questionText}, ${q.marks},
-              ${JSON.stringify(q.expectedOutcomes)}::jsonb, ${JSON.stringify(q.sourceReferences)}::jsonb
-            )
-            ON CONFLICT (id) DO NOTHING;
-          `;
-          if (q.rubric) {
-            await this.sql`
-              INSERT INTO exam_rubrics (id, exam_id, question_id, version, rubric_json, source_references, status)
-              VALUES (
-                ${q.rubric.id}, ${ex.id}, ${q.id}, ${q.rubric.version},
-                ${JSON.stringify({ maxMarks: q.rubric.maxMarks, criteria: q.rubric.criteria, modelAnswerOutline: q.rubric.modelAnswerOutline })}::jsonb,
-                ${JSON.stringify(q.rubric.sourceReferences)}::jsonb, ${q.rubric.status}
-              )
-              ON CONFLICT (id) DO NOTHING;
-            `;
-          }
-        }
-      }
-
-      for (const att of SEED_ATTEMPTS) {
-        await this.sql`
-          INSERT INTO exam_attempts (
-            id, exam_id, student_id, status, started_at, deadline_at, submitted_at,
-            total_awarded_marks, percentage, grade_label, passed
-          ) VALUES (
-            ${att.id}, ${att.examId}, ${att.studentId}, ${att.status},
-            ${att.startedAt ?? null}, ${att.deadlineAt ?? null}, ${att.submittedAt ?? null},
-            ${att.totalAwardedMarks ?? null}, ${att.percentage ?? null}, ${att.gradeLabel ?? null}, ${att.passed ?? null}
-          )
-          ON CONFLICT (id) DO NOTHING;
-        `;
-        for (const a of att.answers) {
-          await this.sql`
-            INSERT INTO exam_answers (id, attempt_id, question_id, answer_text, flagged_for_review, answer_revision)
-            VALUES (${a.id}, ${att.id}, ${a.questionId}, ${a.answerText}, ${a.flaggedForReview}, ${a.answerRevision})
-            ON CONFLICT (id) DO NOTHING;
-          `;
-        }
-        for (const r of att.gradingResults) {
-          await this.sql`
-            INSERT INTO exam_grading_results (id, attempt_id, question_id, awarded_marks, maximum_marks, feedback_json, confidence, review_required)
-            VALUES (${r.id}, ${att.id}, ${r.questionId}, ${r.awardedMarks}, ${r.maximumMarks}, ${JSON.stringify(r.feedback)}::jsonb, ${r.confidence}, ${r.reviewRequired})
-            ON CONFLICT (id) DO NOTHING;
-          `;
-        }
-      }
-
-      for (const g of SEED_GROUPS) {
-        await this.sql`
-          INSERT INTO reading_groups (id, owner_id, name, description, subject_id, topics, institution, academic_level, privacy, join_policy, rules, cover_image)
-          VALUES (
-            ${g.id}, ${g.ownerId}, ${g.name}, ${g.description}, ${g.subjectId ?? null},
-            ${JSON.stringify(g.topics)}::jsonb, ${g.institution}, ${g.academicLevel},
-            ${g.privacy}, ${g.joinPolicy}, ${g.rules}, ${g.coverImage ?? null}
-          )
-          ON CONFLICT (id) DO NOTHING;
-        `;
-      }
-      for (const m of SEED_GROUP_MEMBERS) {
-        await this.sql`
-          INSERT INTO reading_group_members (group_id, user_id, role, muted)
-          VALUES (${m.groupId}, ${m.userId}, ${m.role}, ${m.muted})
-          ON CONFLICT (group_id, user_id) DO NOTHING;
-        `;
-      }
-      for (const p of SEED_GROUP_POSTS) {
-        await this.sql`
-          INSERT INTO reading_group_posts (id, group_id, author_id, title, body, pinned, source_id)
-          VALUES (${p.id}, ${p.groupId}, ${p.authorId}, ${p.title}, ${p.body}, ${p.pinned}, ${p.sourceId ?? null})
-          ON CONFLICT (id) DO NOTHING;
-        `;
-        for (const rep of p.replies) {
-          await this.sql`
-            INSERT INTO reading_group_post_replies (id, post_id, author_id, body)
-            VALUES (${rep.id}, ${p.id}, ${rep.authorId}, ${rep.body})
-            ON CONFLICT (id) DO NOTHING;
-          `;
-        }
-      }
-      for (const msg of SEED_GROUP_MESSAGES) {
-        await this.sql`
-          INSERT INTO reading_group_messages (id, group_id, sender_id, body, attachment_source_id, is_ai_assistant)
-          VALUES (${msg.id}, ${msg.groupId}, ${msg.senderId}, ${msg.body}, ${msg.attachmentSourceId ?? null}, ${msg.isAiAssistant})
-          ON CONFLICT (id) DO NOTHING;
-        `;
-      }
-      for (const gm of SEED_GROUP_MATERIALS) {
-        await this.sql`
-          INSERT INTO reading_group_shared_materials (id, group_id, source_id, shared_by, description)
-          VALUES (${gm.id}, ${gm.groupId}, ${gm.sourceId}, ${gm.sharedBy}, ${gm.description})
-          ON CONFLICT (id) DO NOTHING;
-        `;
-      }
-      for (const gt of SEED_GROUP_TOPICS) {
-        await this.sql`
-          INSERT INTO reading_group_topics (id, group_id, title, target_date, completed_by_users, created_by)
-          VALUES (${gt.id}, ${gt.groupId}, ${gt.title}, ${gt.targetDate ?? null}, ${JSON.stringify(gt.completedByUsers)}::jsonb, ${gt.createdBy})
-          ON CONFLICT (id) DO NOTHING;
-        `;
-      }
-      for (const ge of SEED_GROUP_EVENTS) {
-        await this.sql`
-          INSERT INTO reading_group_events (id, group_id, title, description, event_type, starts_at, exam_id, created_by)
-          VALUES (${ge.id}, ${ge.groupId}, ${ge.title}, ${ge.description}, ${ge.eventType}, ${ge.startsAt}, ${ge.examId ?? null}, ${ge.createdBy})
-          ON CONFLICT (id) DO NOTHING;
-        `;
-      }
-      for (const n of SEED_NOTIFICATIONS) {
-        await this.sql`
-          INSERT INTO notifications (id, user_id, type, title, body, target_type, target_id, idempotency_key)
-          VALUES (${n.id}, ${n.userId}, ${n.type}, ${n.title}, ${n.body}, ${n.targetType ?? null}, ${n.targetId ?? null}, ${n.id})
-          ON CONFLICT (id) DO NOTHING;
-        `;
-      }
-      await this.sql`
-        INSERT INTO notification_preferences (user_id) VALUES ('user-hillary'), ('user-chidi')
-        ON CONFLICT (user_id) DO NOTHING;
-      `;
-    }
-
-    globalForStore.__neonBootstrapped = true;
+    if (this.sql) return;
+    const store = getPreviewStore();
+    if (store.initialized) return;
+    store.users = [
+      {
+        id: 'user-hillary',
+        email: 'sample.one@example.com',
+        username: 'sample-one',
+        fullName: 'Sample Student',
+        institution: 'University of Nigeria, Nsukka',
+        academicLevel: '200 Level',
+        role: 'student',
+      },
+      {
+        id: 'user-chidi',
+        email: 'sample.two@example.com',
+        username: 'sample-two',
+        fullName: 'Second Sample Student',
+        institution: 'University of Nigeria, Nsukka',
+        academicLevel: '200 Level',
+        role: 'student',
+      },
+    ];
+    store.initialized = true;
   }
 
   // ---- USERS & AUTH ----
-
-  async findUserByEmailOrUsername(identifier: string): Promise<StoredUser | null> {
-    await this.ensureInitialized();
-    const norm = identifier.trim().toLowerCase();
-    if (!this.sql) {
-      return getPreviewStore().users.find((u) => u.email.toLowerCase() === norm || u.username.toLowerCase() === norm) ?? null;
-    }
-    const rows = await this.sql`
-      SELECT id, email, username, full_name, institution, academic_level, avatar_url, password_hash, role
-      FROM users WHERE lower(email) = ${norm} OR lower(username) = ${norm} LIMIT 1
-    `;
-    if (!rows[0]) return null;
-    return mapUserRow(rows[0]);
-  }
 
   async findUserById(id: string): Promise<UserProfile | null> {
     await this.ensureInitialized();
     if (!this.sql) {
       const u = getPreviewStore().users.find((x) => x.id === id);
       if (!u) return null;
-      const { passwordHash: _, ...profile } = u;
-      return profile;
+      return { ...u };
     }
     const rows = await this.sql`
       SELECT id, email, username, full_name, institution, academic_level, avatar_url, role
-      FROM users WHERE id = ${id} LIMIT 1
+      FROM student_workspace.users WHERE id = ${id} LIMIT 1
     `;
     if (!rows[0]) return null;
     return mapUserProfile(rows[0]);
   }
 
+  /** Classmates to share with. Email addresses are never sent to other students. */
   async listStudents(excludeUserId?: string): Promise<UserProfile[]> {
     await this.ensureInitialized();
     if (!this.sql) {
-      return getPreviewStore().users
-        .filter((u) => u.id !== excludeUserId)
-        .map(({ passwordHash: _, ...p }) => p);
+      return getPreviewStore().users.filter((u) => u.id !== excludeUserId).map((u) => ({ ...u, email: '' }));
     }
-    const rows = excludeUserId
-      ? await this.sql`SELECT id, email, username, full_name, institution, academic_level, avatar_url, role FROM users WHERE id <> ${excludeUserId} ORDER BY full_name`
-      : await this.sql`SELECT id, email, username, full_name, institution, academic_level, avatar_url, role FROM users ORDER BY full_name`;
+    const rows = await this.sql`
+      SELECT id, '' AS email, username, full_name, institution, academic_level, avatar_url, 'student' AS role
+      FROM student_workspace.users WHERE id <> ${excludeUserId ?? ''} ORDER BY full_name LIMIT 1000
+    `;
     return rows.map(mapUserProfile);
   }
 
-  async createUser(input: {
-    email: string;
-    username: string;
-    fullName: string;
-    institution: string;
-    academicLevel: string;
-    passwordHash: string;
-  }): Promise<UserProfile> {
+  /** Name and level are written to the Fire Counsel account; the school is managed there. */
+  async updateUserProfile(userId: string, patch: Partial<Pick<UserProfile, 'fullName' | 'academicLevel'>>): Promise<UserProfile | null> {
     await this.ensureInitialized();
-    const id = generateId('user');
-    if (!this.sql) {
-      const store = getPreviewStore();
-      const user: StoredUser = {
-        id,
-        email: input.email.toLowerCase(),
-        username: input.username.toLowerCase(),
-        fullName: input.fullName,
-        institution: input.institution,
-        academicLevel: input.academicLevel,
-        role: 'student',
-        passwordHash: input.passwordHash,
-      };
-      store.users.push(user);
-      store.preferences.set(id, DEFAULT_PREFS(id));
-      const { passwordHash: _, ...profile } = user;
-      return profile;
-    }
-    await this.sql`
-      INSERT INTO users (id, email, username, full_name, institution, academic_level, password_hash, role)
-      VALUES (${id}, ${input.email.toLowerCase()}, ${input.username.toLowerCase()}, ${input.fullName}, ${input.institution}, ${input.academicLevel}, ${input.passwordHash}, 'student')
-    `;
-    await this.sql`INSERT INTO notification_preferences (user_id) VALUES (${id}) ON CONFLICT DO NOTHING`;
-    return {
-      id,
-      email: input.email.toLowerCase(),
-      username: input.username.toLowerCase(),
-      fullName: input.fullName,
-      institution: input.institution,
-      academicLevel: input.academicLevel,
-      role: 'student',
-    };
-  }
-
-  async updateUserProfile(userId: string, patch: Partial<Pick<UserProfile, 'fullName' | 'institution' | 'academicLevel'>>): Promise<UserProfile | null> {
-    await this.ensureInitialized();
-    if (!this.sql) {
+    if (!this.driver || !this.sql) {
       const u = getPreviewStore().users.find((x) => x.id === userId);
       if (!u) return null;
       if (patch.fullName) u.fullName = patch.fullName;
-      if (patch.institution) u.institution = patch.institution;
       if (patch.academicLevel) u.academicLevel = patch.academicLevel;
-      const { passwordHash: _, ...p } = u;
-      return p;
+      return { ...u };
     }
+    await updateFireCounselProfile(this.driver, userId, patch);
     await this.sql`
-      UPDATE users SET
+      UPDATE student_workspace.users SET
         full_name = COALESCE(${patch.fullName ?? null}, full_name),
-        institution = COALESCE(${patch.institution ?? null}, institution),
         academic_level = COALESCE(${patch.academicLevel ?? null}, academic_level)
       WHERE id = ${userId}
     `;
@@ -936,10 +234,17 @@ export class FireCounselRepository {
 
   // ---- SUBJECTS & KNOWLEDGE SOURCES (WITH STRICT ACCESS CONTROL) ----
 
-  async listSubjects(): Promise<SubjectRecord[]> {
+  /** A course a student typed for an exam stays private to that student. */
+  async listSubjects(userId?: string): Promise<SubjectRecord[]> {
     await this.ensureInitialized();
     if (!this.sql) return getPreviewStore().subjects;
-    const rows = await this.sql`SELECT id, code, name, jurisdiction, description FROM subjects ORDER BY code`;
+    const rows = await this.sql`
+      SELECT id, code, name, jurisdiction, description FROM student_workspace.subjects s
+      WHERE s.is_active AND (${userId ?? null}::text IS NULL OR s.id NOT LIKE 'custom-%'
+        OR EXISTS (SELECT 1 FROM student_workspace.exams e WHERE e.subject_id = s.id AND e.owner_id = ${userId ?? null})
+        OR EXISTS (SELECT 1 FROM student_workspace.knowledge_sources k WHERE k.subject_id = s.id AND k.owner_id = ${userId ?? null}))
+      ORDER BY code
+    `;
     return rows.map((r) => ({
       id: String(r.id),
       code: String(r.code),
@@ -972,7 +277,7 @@ export class FireCounselRepository {
       return record;
     }
     await this.sql`
-      INSERT INTO subjects (id, code, name, jurisdiction, description)
+      INSERT INTO student_workspace.subjects (id, code, name, jurisdiction, description)
       VALUES (${record.id}, ${record.code}, ${record.name}, ${record.jurisdiction}, ${record.description})
       ON CONFLICT (id) DO NOTHING
     `;
@@ -1014,12 +319,13 @@ export class FireCounselRepository {
 
     const rows = await this.sql`
       SELECT DISTINCT ks.*
-      FROM knowledge_sources ks
-      LEFT JOIN shared_materials_direct smd
+      FROM student_workspace.knowledge_sources ks
+      LEFT JOIN student_workspace.shared_materials_direct smd
         ON smd.source_id = ks.id AND smd.recipient_user_id = ${userId} AND smd.revoked_at IS NULL
-      LEFT JOIN reading_group_shared_materials rgsm ON rgsm.source_id = ks.id
-      LEFT JOIN reading_group_members rgm ON rgm.group_id = rgsm.group_id AND rgm.user_id = ${userId}
-      WHERE (
+      LEFT JOIN student_workspace.reading_group_shared_materials rgsm ON rgsm.source_id = ks.id
+      LEFT JOIN student_workspace.reading_group_members rgm ON rgm.group_id = rgsm.group_id AND rgm.user_id = ${userId}
+      WHERE ks.visibility <> 'library'
+      AND (
         ks.visibility = 'public'
         OR ks.owner_id = ${userId}
         OR smd.id IS NOT NULL
@@ -1030,16 +336,48 @@ export class FireCounselRepository {
       ORDER BY ks.created_at DESC
     `;
 
-    const mapped = rows.map(mapSourceRow);
+    const shared = (await this.library!.list(userId)).filter(
+      (s) => (!filters?.subjectId || s.subjectId === filters.subjectId) && (!filters?.type || s.sourceType === filters.type)
+    );
+    const mapped = [...rows.map(mapSourceRow), ...shared];
     if (!q) return mapped;
     return mapped.filter((s) =>
       `${s.title} ${s.citation ?? ''} ${s.contentSummary} ${s.contentFull} ${s.keywords.join(' ')}`.toLowerCase().includes(q)
     );
   }
 
+  /** Full reading text. Library items are listed as excerpts and opened here. */
   async getAccessibleSourceById(userId: string, sourceId: string): Promise<KnowledgeSource | null> {
+    if (this.library && sourceId.startsWith(LIBRARY_PREFIX)) return this.library.open(userId, sourceId);
     const all = await this.listAccessibleSources(userId);
     return all.find((s) => s.id === sourceId) ?? null;
+  }
+
+  /**
+   * The passages the AI reads for the chosen sources. A long textbook is cut to
+   * the passages that match the examination, not to its first pages.
+   */
+  async getSourcesForAi(userId: string, sourceIds: string[], topic: string): Promise<KnowledgeSource[]> {
+    const accessible = await this.listAccessibleSources(userId);
+    const wanted = new Set(sourceIds);
+    const chosen = accessible.filter((s) => wanted.has(s.id) || (s.parentId && wanted.has(s.parentId))).slice(0, 8);
+    if (!this.library) return chosen;
+    return Promise.all(chosen.map((s) => (s.id.startsWith(LIBRARY_PREFIX) ? this.library!.passages(userId, s, topic) : s)));
+  }
+
+  /** Keeps the title of a shared library item so shares can point at it. No text is copied. */
+  private async ensureShareable(source: KnowledgeSource): Promise<void> {
+    if (!this.sql || !source.id.startsWith(LIBRARY_PREFIX)) return;
+    if (source.keywords.includes('members-only')) {
+      throw new Error('This library item is for one institution only, so it cannot be shared. Share your own notes instead.');
+    }
+    await this.sql`
+      INSERT INTO student_workspace.knowledge_sources
+        (id, subject_id, source_type, title, citation, jurisdiction, content_full, content_summary, coverage_completeness, visibility)
+      VALUES (${source.id}, ${source.subjectId}, ${source.sourceType}, ${source.title}, ${source.citation ?? null},
+        ${source.jurisdiction}, '', 'Fire Counsel library item', 'partial', 'library')
+      ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, citation = EXCLUDED.citation
+    `;
   }
 
   async createPersonalSource(
@@ -1081,7 +419,7 @@ export class FireCounselRepository {
       return record;
     }
     await this.sql`
-      INSERT INTO knowledge_sources (
+      INSERT INTO student_workspace.knowledge_sources (
         id, subject_id, parent_id, source_type, title, citation, court, year,
         jurisdiction, content_full, content_summary, coverage_completeness,
         verification_status, visibility, owner_id, keywords
@@ -1122,17 +460,17 @@ export class FireCounselRepository {
 
     const incomingRows = await this.sql`
       SELECT smd.*, ks.title, ks.source_type, ks.citation, uo.full_name AS owner_name
-      FROM shared_materials_direct smd
-      JOIN knowledge_sources ks ON ks.id = smd.source_id
-      JOIN users uo ON uo.id = smd.owner_id
+      FROM student_workspace.shared_materials_direct smd
+      JOIN student_workspace.knowledge_sources ks ON ks.id = smd.source_id
+      JOIN student_workspace.users uo ON uo.id = smd.owner_id
       WHERE smd.recipient_user_id = ${userId} AND smd.revoked_at IS NULL
       ORDER BY smd.created_at DESC
     `;
     const outgoingRows = await this.sql`
       SELECT smd.*, ks.title, ks.source_type, ks.citation, ur.full_name AS recipient_name
-      FROM shared_materials_direct smd
-      JOIN knowledge_sources ks ON ks.id = smd.source_id
-      JOIN users ur ON ur.id = smd.recipient_user_id
+      FROM student_workspace.shared_materials_direct smd
+      JOIN student_workspace.knowledge_sources ks ON ks.id = smd.source_id
+      JOIN student_workspace.users ur ON ur.id = smd.recipient_user_id
       WHERE smd.owner_id = ${userId}
       ORDER BY smd.created_at DESC
     `;
@@ -1187,8 +525,9 @@ export class FireCounselRepository {
       getPreviewStore().directShares.unshift(item);
       return item;
     }
+    await this.ensureShareable(src);
     await this.sql`
-      INSERT INTO shared_materials_direct (id, source_id, owner_id, recipient_user_id, permission, note)
+      INSERT INTO student_workspace.shared_materials_direct (id, source_id, owner_id, recipient_user_id, permission, note)
       VALUES (${id}, ${input.sourceId}, ${ownerId}, ${input.recipientUserId}, ${input.permission}, ${input.note ?? null})
     `;
     return item;
@@ -1203,7 +542,7 @@ export class FireCounselRepository {
       return true;
     }
     const res = await this.sql`
-      UPDATE shared_materials_direct SET revoked_at = now()
+      UPDATE student_workspace.shared_materials_direct SET revoked_at = now()
       WHERE id = ${shareId} AND owner_id = ${ownerId}
       RETURNING id
     `;
@@ -1235,14 +574,9 @@ export class FireCounselRepository {
     }
 
     const rows = await this.sql`
-      SELECT * FROM exams WHERE owner_id = ${userId} ORDER BY updated_at DESC
+      SELECT * FROM student_workspace.exams WHERE owner_id = ${userId} ORDER BY updated_at DESC
     `;
-    const exams: ExamRecord[] = [];
-    for (const r of rows) {
-      const hydrated = await this.getExamById(String(r.id), userId);
-      if (hydrated) exams.push(hydrated);
-    }
-    return exams;
+    return this.hydrateExams(rows.map((r) => ({ ...r, subject_name: subjMap.get(String(r.subject_id)) })));
   }
 
   async getExamById(examId: string, userId: string): Promise<ExamRecord | null> {
@@ -1261,16 +595,37 @@ export class FireCounselRepository {
 
     const rows = await this.sql`
       SELECT e.*, s.name AS subject_name
-      FROM exams e
-      LEFT JOIN subjects s ON s.id = e.subject_id
+      FROM student_workspace.exams e
+      LEFT JOIN student_workspace.subjects s ON s.id = e.subject_id
       WHERE e.id = ${examId} AND e.owner_id = ${userId}
       LIMIT 1
     `;
-    if (!rows[0]) return null;
-    const r = rows[0];
-    const selRows = await this.sql`SELECT * FROM exam_source_selections WHERE exam_id = ${examId}`;
-    const qRows = await this.sql`SELECT * FROM exam_questions WHERE exam_id = ${examId} ORDER BY question_order ASC`;
-    const rubRows = await this.sql`SELECT * FROM exam_rubrics WHERE exam_id = ${examId} ORDER BY version DESC`;
+    return (await this.hydrateExams(rows))[0] ?? null;
+  }
+
+  /** Loads the parts of many exams with one query per table, however many exams there are. */
+  private async hydrateExams(rows: Record<string, any>[]): Promise<ExamRecord[]> {
+    if (!this.sql || rows.length === 0) return [];
+    const ids = rows.map((r) => String(r.id));
+    const [allSelections, allQuestions, allRubrics, latest] = await Promise.all([
+      this.sql`SELECT * FROM student_workspace.exam_source_selections WHERE exam_id = ANY(${ids})`,
+      this.sql`SELECT * FROM student_workspace.exam_questions WHERE exam_id = ANY(${ids}) ORDER BY question_order ASC`,
+      this.sql`SELECT * FROM student_workspace.exam_rubrics WHERE exam_id = ANY(${ids}) ORDER BY version DESC`,
+      this.sql`
+        SELECT DISTINCT ON (ea.exam_id) ea.*, e.title AS exam_title, e.total_marks AS exam_total_marks, s.name AS subject_name
+        FROM student_workspace.exam_attempts ea
+        JOIN student_workspace.exams e ON e.id = ea.exam_id AND e.owner_id = ea.student_id
+        LEFT JOIN student_workspace.subjects s ON s.id = e.subject_id
+        WHERE ea.exam_id = ANY(${ids}) ORDER BY ea.exam_id, ea.created_at DESC
+      `,
+    ]);
+    const attempts = await this.hydrateAttempts(latest, false);
+    return rows.map((r) => {
+    const examId = String(r.id);
+    const selRows = allSelections.filter((x) => String(x.exam_id) === examId);
+    const qRows = allQuestions.filter((x) => String(x.exam_id) === examId);
+    const rubRows = allRubrics.filter((x) => String(x.exam_id) === examId);
+    const latestAttempt = attempts.find((x) => x.examId === examId) ?? null;
 
     const questions: ExamQuestion[] = qRows.map((qr) => {
       const rub = rubRows.find((rb) => String(rb.question_id) === String(qr.id));
@@ -1300,11 +655,6 @@ export class FireCounselRepository {
           : undefined,
       };
     });
-
-    const attRows = await this.sql`
-      SELECT id FROM exam_attempts WHERE exam_id = ${examId} AND student_id = ${userId} ORDER BY created_at DESC LIMIT 1
-    `;
-    const latestAttempt = attRows[0] ? await this.getAttemptById(String(attRows[0].id), userId) : null;
 
     return {
       id: String(r.id),
@@ -1342,6 +692,7 @@ export class FireCounselRepository {
       createdAt: new Date(String(r.created_at)).toISOString(),
       updatedAt: new Date(String(r.updated_at)).toISOString(),
     };
+    });
   }
 
   async createExam(userId: string, exam: ExamRecord): Promise<ExamRecord> {
@@ -1351,7 +702,7 @@ export class FireCounselRepository {
       return exam;
     }
     await this.sql`
-      INSERT INTO exams (
+      INSERT INTO student_workspace.exams (
         id, owner_id, title, subject_id, academic_level, jurisdiction, description, instructions,
         status, duration_minutes, total_marks, pass_mark, difficulty, question_formats,
         marking_mode, custom_rubric_text, custom_rubric_filename, ai_provider_preference,
@@ -1368,7 +719,7 @@ export class FireCounselRepository {
     `;
     for (const sel of exam.selections) {
       await this.sql`
-        INSERT INTO exam_source_selections (id, exam_id, source_id, source_type, label, assessment_focus, content_hash)
+        INSERT INTO student_workspace.exam_source_selections (id, exam_id, source_id, source_type, label, assessment_focus, content_hash)
         VALUES (${generateId('sel')}, ${exam.id}, ${sel.sourceId}, ${sel.sourceType}, ${sel.label}, ${sel.assessmentFocus ?? null}, 'v1')
       `;
     }
@@ -1394,10 +745,10 @@ export class FireCounselRepository {
     const existing = await this.getExamById(examId, userId);
     if (!existing) return null;
 
-    await this.sql`DELETE FROM exam_questions WHERE exam_id = ${examId}`;
+    await this.sql`DELETE FROM student_workspace.exam_questions WHERE exam_id = ${examId}`;
     for (const q of questions) {
       await this.sql`
-        INSERT INTO exam_questions (id, exam_id, question_order, question_type, question_text, marks, expected_outcomes, source_references)
+        INSERT INTO student_workspace.exam_questions (id, exam_id, question_order, question_type, question_text, marks, expected_outcomes, source_references)
         VALUES (
           ${q.id}, ${examId}, ${q.questionOrder}, ${q.questionType}, ${q.questionText}, ${q.marks},
           ${JSON.stringify(q.expectedOutcomes)}::jsonb, ${JSON.stringify(q.sourceReferences)}::jsonb
@@ -1405,7 +756,7 @@ export class FireCounselRepository {
       `;
       if (q.rubric) {
         await this.sql`
-          INSERT INTO exam_rubrics (id, exam_id, question_id, version, rubric_json, source_references, status)
+          INSERT INTO student_workspace.exam_rubrics (id, exam_id, question_id, version, rubric_json, source_references, status)
           VALUES (
             ${q.rubric.id}, ${examId}, ${q.id}, ${q.rubric.version},
             ${JSON.stringify({ maxMarks: q.rubric.maxMarks, criteria: q.rubric.criteria, modelAnswerOutline: q.rubric.modelAnswerOutline, conflictFlags: q.rubric.conflictFlags })}::jsonb,
@@ -1414,7 +765,7 @@ export class FireCounselRepository {
         `;
       }
     }
-    await this.sql`UPDATE exams SET status = ${status}, updated_at = now() WHERE id = ${examId} AND owner_id = ${userId}`;
+    await this.sql`UPDATE student_workspace.exams SET status = ${status}, updated_at = now() WHERE id = ${examId} AND owner_id = ${userId}`;
     return this.getExamById(examId, userId);
   }
 
@@ -1431,7 +782,7 @@ export class FireCounselRepository {
       return this.getExamById(examId, userId);
     }
     await this.sql`
-      UPDATE exams SET
+      UPDATE student_workspace.exams SET
         title = COALESCE(${patch.title ?? null}, title),
         status = COALESCE(${patch.status ?? null}, status),
         scheduled_start = COALESCE(${patch.scheduledStart ?? null}, scheduled_start),
@@ -1458,9 +809,9 @@ export class FireCounselRepository {
       }
       return;
     }
-    await this.sql`UPDATE exam_rubrics SET status = 'frozen' WHERE exam_id = ${examId}`;
+    await this.sql`UPDATE student_workspace.exam_rubrics SET status = 'frozen' WHERE exam_id = ${examId}`;
     await this.sql`
-      UPDATE exams SET frozen_snapshot = ${JSON.stringify({ questions: ex.questions, selections: ex.selections, frozenAt: new Date().toISOString() })}::jsonb
+      UPDATE student_workspace.exams SET frozen_snapshot = ${JSON.stringify({ questions: ex.questions, selections: ex.selections, frozenAt: new Date().toISOString() })}::jsonb
       WHERE id = ${examId} AND owner_id = ${userId}
     `;
   }
@@ -1487,14 +838,13 @@ export class FireCounselRepository {
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
     const rows = await this.sql`
-      SELECT id FROM exam_attempts WHERE student_id = ${userId} ORDER BY created_at DESC
+      SELECT ea.*, e.title AS exam_title, e.total_marks AS exam_total_marks, s.name AS subject_name
+      FROM student_workspace.exam_attempts ea
+      JOIN student_workspace.exams e ON e.id = ea.exam_id
+      LEFT JOIN student_workspace.subjects s ON s.id = e.subject_id
+      WHERE ea.student_id = ${userId} ORDER BY ea.created_at DESC
     `;
-    const list: ExamAttempt[] = [];
-    for (const r of rows) {
-      const att = await this.getAttemptById(String(r.id), userId);
-      if (att) list.push(att);
-    }
-    return list;
+    return this.hydrateAttempts(rows, false);
   }
 
   async getAttemptById(attemptId: string, userId: string): Promise<ExamAttempt | null> {
@@ -1516,18 +866,33 @@ export class FireCounselRepository {
 
     const rows = await this.sql`
       SELECT ea.*, e.title AS exam_title, e.total_marks AS exam_total_marks, s.name AS subject_name
-      FROM exam_attempts ea
-      JOIN exams e ON e.id = ea.exam_id
-      LEFT JOIN subjects s ON s.id = e.subject_id
+      FROM student_workspace.exam_attempts ea
+      JOIN student_workspace.exams e ON e.id = ea.exam_id
+      LEFT JOIN student_workspace.subjects s ON s.id = e.subject_id
       WHERE ea.id = ${attemptId} AND ea.student_id = ${userId}
       LIMIT 1
     `;
-    if (!rows[0]) return null;
-    const r = rows[0];
-    const ansRows = await this.sql`SELECT * FROM exam_answers WHERE attempt_id = ${attemptId}`;
-    const fileRows = await this.sql`SELECT * FROM exam_answer_files WHERE attempt_id = ${attemptId}`;
-    const resRows = await this.sql`SELECT * FROM exam_grading_results WHERE attempt_id = ${attemptId}`;
+    return (await this.hydrateAttempts(rows, true))[0] ?? null;
+  }
 
+  /** `withFiles` adds the uploaded pages themselves; lists carry only their names. */
+  private async hydrateAttempts(rows: Record<string, any>[], withFiles: boolean): Promise<ExamAttempt[]> {
+    if (!this.sql || rows.length === 0) return [];
+    const ids = rows.map((r) => String(r.id));
+    const [allAnswers, allFiles, allResults] = await Promise.all([
+      this.sql`SELECT * FROM student_workspace.exam_answers WHERE attempt_id = ANY(${ids})`,
+      this.sql`
+        SELECT id, attempt_id, question_id, filename, mime_type, size_bytes, transcription_text, transcription_confidence,
+          low_confidence_flagged, created_at, CASE WHEN ${withFiles}::boolean THEN data_url ELSE '' END AS data_url
+        FROM student_workspace.exam_answer_files WHERE attempt_id = ANY(${ids}) ORDER BY created_at
+      `,
+      this.sql`SELECT * FROM student_workspace.exam_grading_results WHERE attempt_id = ANY(${ids})`,
+    ]);
+    return rows.map((r) => {
+    const attemptId = String(r.id);
+    const ansRows = allAnswers.filter((x) => String(x.attempt_id) === attemptId);
+    const fileRows = allFiles.filter((x) => String(x.attempt_id) === attemptId);
+    const resRows = allResults.filter((x) => String(x.attempt_id) === attemptId);
     return {
       id: String(r.id),
       examId: String(r.exam_id),
@@ -1579,6 +944,7 @@ export class FireCounselRepository {
       })),
       createdAt: new Date(String(r.created_at)).toISOString(),
     };
+    });
   }
 
   async createOrResumeAttempt(examId: string, userId: string): Promise<ExamAttempt> {
@@ -1633,7 +999,7 @@ export class FireCounselRepository {
     }
 
     const activeRows = await this.sql`
-      SELECT id FROM exam_attempts
+      SELECT id FROM student_workspace.exam_attempts
       WHERE exam_id = ${examId} AND student_id = ${userId} AND status = 'in_progress'
       LIMIT 1
     `;
@@ -1644,10 +1010,10 @@ export class FireCounselRepository {
     const id = generateId('att');
     const deadline = new Date(now.getTime() + exam.durationMinutes * 60_000).toISOString();
     await this.sql`
-      INSERT INTO exam_attempts (id, exam_id, student_id, status, started_at, deadline_at)
+      INSERT INTO student_workspace.exam_attempts (id, exam_id, student_id, status, started_at, deadline_at)
       VALUES (${id}, ${examId}, ${userId}, 'in_progress', ${now.toISOString()}, ${deadline})
     `;
-    await this.sql`UPDATE exams SET status = 'in_progress', updated_at = now() WHERE id = ${examId}`;
+    await this.sql`UPDATE student_workspace.exams SET status = 'in_progress', updated_at = now() WHERE id = ${examId}`;
     await this.freezeExamSnapshot(examId, userId);
     return (await this.getAttemptById(id, userId))!;
   }
@@ -1691,7 +1057,7 @@ export class FireCounselRepository {
 
     const id = generateId('ans');
     await this.sql`
-      INSERT INTO exam_answers (id, attempt_id, question_id, answer_text, flagged_for_review, answer_revision, saved_at)
+      INSERT INTO student_workspace.exam_answers (id, attempt_id, question_id, answer_text, flagged_for_review, answer_revision, saved_at)
       VALUES (${id}, ${attemptId}, ${questionId}, ${input.answerText}, ${input.flaggedForReview}, ${input.revision || 1}, now())
       ON CONFLICT (attempt_id, question_id) DO UPDATE SET
         answer_text = EXCLUDED.answer_text,
@@ -1700,7 +1066,7 @@ export class FireCounselRepository {
         saved_at = now()
     `;
     const updated = await this.sql`
-      SELECT * FROM exam_answers WHERE attempt_id = ${attemptId} AND question_id = ${questionId} LIMIT 1
+      SELECT * FROM student_workspace.exam_answers WHERE attempt_id = ${attemptId} AND question_id = ${questionId} LIMIT 1
     `;
     const r = updated[0];
     return {
@@ -1735,7 +1101,7 @@ export class FireCounselRepository {
       return record;
     }
     await this.sql`
-      INSERT INTO exam_answer_files (
+      INSERT INTO student_workspace.exam_answer_files (
         id, attempt_id, question_id, filename, mime_type, size_bytes, data_url,
         transcription_text, transcription_confidence, low_confidence_flagged
       ) VALUES (
@@ -1767,7 +1133,7 @@ export class FireCounselRepository {
       return;
     }
     await this.sql`
-      UPDATE exam_answer_files SET
+      UPDATE student_workspace.exam_answer_files SET
         transcription_text = ${text},
         transcription_confidence = ${confidence},
         low_confidence_flagged = ${lowConfidenceFlagged}
@@ -1796,7 +1162,7 @@ export class FireCounselRepository {
 
     const snapshot = JSON.stringify({ answers: att.answers, fileIds: att.files.map((f) => f.id), submittedAt: nowIso });
     const updated = await this.sql`
-      UPDATE exam_attempts SET
+      UPDATE student_workspace.exam_attempts SET
         status = 'grading_pending',
         submitted_at = now(),
         submitted_snapshot = ${snapshot}::jsonb
@@ -1806,9 +1172,9 @@ export class FireCounselRepository {
     if (updated.length === 0) {
       return { attempt: (await this.getAttemptById(attemptId, userId))!, newlySubmitted: false };
     }
-    await this.sql`UPDATE exams SET status = 'submitted', updated_at = now() WHERE id = ${att.examId}`;
+    await this.sql`UPDATE student_workspace.exams SET status = 'submitted', updated_at = now() WHERE id = ${att.examId}`;
     await this.sql`
-      INSERT INTO exam_grading_jobs (id, attempt_id, idempotency_key, status)
+      INSERT INTO student_workspace.exam_grading_jobs (id, attempt_id, idempotency_key, status)
       VALUES (${generateId('job')}, ${attemptId}, ${`grade_${attemptId}`}, 'queued')
       ON CONFLICT (idempotency_key) DO NOTHING
     `;
@@ -1846,7 +1212,7 @@ export class FireCounselRepository {
     }
 
     await this.sql`
-      UPDATE exam_attempts SET
+      UPDATE student_workspace.exam_attempts SET
         status = ${payload.status},
         total_awarded_marks = ${payload.totalAwardedMarks},
         percentage = ${payload.percentage},
@@ -1855,16 +1221,16 @@ export class FireCounselRepository {
         grading_error = ${payload.error ?? null}
       WHERE id = ${attemptId} AND student_id = ${userId}
     `;
-    await this.sql`DELETE FROM exam_grading_results WHERE attempt_id = ${attemptId}`;
+    await this.sql`DELETE FROM student_workspace.exam_grading_results WHERE attempt_id = ${attemptId}`;
     for (const r of payload.results) {
       await this.sql`
-        INSERT INTO exam_grading_results (id, attempt_id, question_id, awarded_marks, maximum_marks, feedback_json, confidence, review_required)
+        INSERT INTO student_workspace.exam_grading_results (id, attempt_id, question_id, awarded_marks, maximum_marks, feedback_json, confidence, review_required)
         VALUES (${r.id}, ${attemptId}, ${r.questionId}, ${r.awardedMarks}, ${r.maximumMarks}, ${JSON.stringify(r.feedback)}::jsonb, ${r.confidence}, ${r.reviewRequired})
       `;
     }
     const att = await this.getAttemptById(attemptId, userId);
     if (att && payload.status === 'results_ready') {
-      await this.sql`UPDATE exams SET status = 'results_ready', updated_at = now() WHERE id = ${att.examId}`;
+      await this.sql`UPDATE student_workspace.exams SET status = 'results_ready', updated_at = now() WHERE id = ${att.examId}`;
     }
     return att;
   }
@@ -1897,10 +1263,10 @@ export class FireCounselRepository {
 
     const rows = await this.sql`
       SELECT rg.*,
-        (SELECT COUNT(*)::int FROM reading_group_members m2 WHERE m2.group_id = rg.id) AS member_count,
+        (SELECT COUNT(*)::int FROM student_workspace.reading_group_members m2 WHERE m2.group_id = rg.id) AS member_count,
         me.role AS my_role
-      FROM reading_groups rg
-      LEFT JOIN reading_group_members me ON me.group_id = rg.id AND me.user_id = ${userId}
+      FROM student_workspace.reading_groups rg
+      LEFT JOIN student_workspace.reading_group_members me ON me.group_id = rg.id AND me.user_id = ${userId}
       WHERE me.user_id IS NOT NULL OR rg.privacy = 'discoverable'
       ORDER BY rg.created_at DESC
     `;
@@ -1931,8 +1297,8 @@ export class FireCounselRepository {
     }
     const rows = await this.sql`
       SELECT m.*, u.full_name, u.username, u.institution, u.academic_level, u.avatar_url
-      FROM reading_group_members m
-      JOIN users u ON u.id = m.user_id
+      FROM student_workspace.reading_group_members m
+      JOIN student_workspace.users u ON u.id = m.user_id
       WHERE m.group_id = ${groupId} AND m.user_id = ${userId}
       LIMIT 1
     `;
@@ -2006,7 +1372,7 @@ export class FireCounselRepository {
     }
 
     await this.sql`
-      INSERT INTO reading_groups (id, owner_id, name, description, subject_id, topics, institution, academic_level, privacy, join_policy, rules, cover_image)
+      INSERT INTO student_workspace.reading_groups (id, owner_id, name, description, subject_id, topics, institution, academic_level, privacy, join_policy, rules, cover_image)
       VALUES (
         ${id}, ${userId}, ${input.name}, ${input.description}, ${input.subjectId ?? null},
         ${JSON.stringify(input.topics)}::jsonb, ${input.institution}, ${input.academicLevel},
@@ -2014,7 +1380,7 @@ export class FireCounselRepository {
       )
     `;
     await this.sql`
-      INSERT INTO reading_group_members (group_id, user_id, role)
+      INSERT INTO student_workspace.reading_group_members (group_id, user_id, role)
       VALUES (${id}, ${userId}, 'owner')
     `;
     return group;
@@ -2043,7 +1409,7 @@ export class FireCounselRepository {
       return;
     }
     await this.sql`
-      INSERT INTO reading_group_members (group_id, user_id, role)
+      INSERT INTO student_workspace.reading_group_members (group_id, user_id, role)
       VALUES (${groupId}, ${userId}, ${role})
       ON CONFLICT (group_id, user_id) DO NOTHING
     `;
@@ -2056,7 +1422,7 @@ export class FireCounselRepository {
       store.groupMembers = store.groupMembers.filter((m) => !(m.groupId === groupId && m.userId === targetUserId));
       return;
     }
-    await this.sql`DELETE FROM reading_group_members WHERE group_id = ${groupId} AND user_id = ${targetUserId}`;
+    await this.sql`DELETE FROM student_workspace.reading_group_members WHERE group_id = ${groupId} AND user_id = ${targetUserId}`;
   }
 
   async purgeExpiredGroupFiles(): Promise<void> {
@@ -2067,7 +1433,7 @@ export class FireCounselRepository {
       store.groupChatFiles = store.groupChatFiles.filter((f) => new Date(f.expiresAt).getTime() > now);
       return;
     }
-    await this.sql`DELETE FROM reading_group_chat_files WHERE expires_at <= now()`;
+    await this.sql`DELETE FROM student_workspace.reading_group_chat_files WHERE expires_at <= now()`;
   }
 
   async saveGroupChatFile(input: {
@@ -2111,7 +1477,7 @@ export class FireCounselRepository {
     }
 
     await this.sql`
-      INSERT INTO reading_group_chat_files (id, group_id, uploaded_by, filename, mime_type, size_bytes, file_data, expires_at)
+      INSERT INTO student_workspace.reading_group_chat_files (id, group_id, uploaded_by, filename, mime_type, size_bytes, file_data, expires_at)
       VALUES (${id}, ${input.groupId}, ${input.uploadedBy}, ${input.filename}, ${meta.mimeType}, ${sizeBytes}, ${Buffer.from(input.data)}, ${expiresAt})
     `;
     return meta;
@@ -2142,7 +1508,7 @@ export class FireCounselRepository {
     }
     const rows = await this.sql`
       SELECT id, group_id, filename, mime_type, size_bytes, file_data, expires_at
-      FROM reading_group_chat_files
+      FROM student_workspace.reading_group_chat_files
       WHERE id = ${fileId} AND group_id = ${groupId} AND expires_at > now()
       LIMIT 1
     `;
@@ -2212,21 +1578,21 @@ export class FireCounselRepository {
 
     const memRows = await this.sql`
       SELECT m.*, u.full_name, u.username, u.institution, u.academic_level, u.avatar_url
-      FROM reading_group_members m JOIN users u ON u.id = m.user_id
+      FROM student_workspace.reading_group_members m JOIN student_workspace.users u ON u.id = m.user_id
       WHERE m.group_id = ${groupId} ORDER BY m.joined_at ASC
     `;
     const postRows = await this.sql`
       SELECT p.*, u.full_name AS author_name, ks.title AS source_title
-      FROM reading_group_posts p
-      JOIN users u ON u.id = p.author_id
-      LEFT JOIN knowledge_sources ks ON ks.id = p.source_id
+      FROM student_workspace.reading_group_posts p
+      JOIN student_workspace.users u ON u.id = p.author_id
+      LEFT JOIN student_workspace.knowledge_sources ks ON ks.id = p.source_id
       WHERE p.group_id = ${groupId} ORDER BY p.pinned DESC, p.created_at DESC
     `;
     const posts: ReadingGroupPost[] = [];
     for (const pr of postRows) {
       const repRows = await this.sql`
         SELECT r.*, u.full_name AS author_name
-        FROM reading_group_post_replies r JOIN users u ON u.id = r.author_id
+        FROM student_workspace.reading_group_post_replies r JOIN student_workspace.users u ON u.id = r.author_id
         WHERE r.post_id = ${String(pr.id)} ORDER BY r.created_at ASC
       `;
       posts.push({
@@ -2255,38 +1621,38 @@ export class FireCounselRepository {
              gm.role AS sender_role,
              ks.title AS attachment_title,
              (cf.id IS NOT NULL AND cf.expires_at > now()) AS attachment_file_available
-      FROM reading_group_messages m
-      LEFT JOIN users u ON u.id = m.sender_id
-      LEFT JOIN reading_group_members gm ON gm.group_id = m.group_id AND gm.user_id = m.sender_id
-      LEFT JOIN knowledge_sources ks ON ks.id = m.attachment_source_id
-      LEFT JOIN reading_group_chat_files cf ON cf.id = m.attachment_file_id
+      FROM student_workspace.reading_group_messages m
+      LEFT JOIN student_workspace.users u ON u.id = m.sender_id
+      LEFT JOIN student_workspace.reading_group_members gm ON gm.group_id = m.group_id AND gm.user_id = m.sender_id
+      LEFT JOIN student_workspace.knowledge_sources ks ON ks.id = m.attachment_source_id
+      LEFT JOIN student_workspace.reading_group_chat_files cf ON cf.id = m.attachment_file_id
       WHERE m.group_id = ${groupId} AND m.deleted_at IS NULL
       ORDER BY m.created_at ASC LIMIT 100
     `;
     const fileRows = await this.sql`
       SELECT cf.id, cf.group_id, cf.uploaded_by, u.full_name AS uploaded_by_name,
              cf.filename, cf.mime_type, cf.size_bytes, cf.expires_at, cf.created_at
-      FROM reading_group_chat_files cf
-      JOIN users u ON u.id = cf.uploaded_by
+      FROM student_workspace.reading_group_chat_files cf
+      JOIN student_workspace.users u ON u.id = cf.uploaded_by
       WHERE cf.group_id = ${groupId} AND cf.expires_at > now()
       ORDER BY cf.created_at DESC
     `;
     const matRows = await this.sql`
       SELECT gm.*, ks.title, ks.source_type, ks.citation, u.full_name AS shared_by_name
-      FROM reading_group_shared_materials gm
-      JOIN knowledge_sources ks ON ks.id = gm.source_id
-      JOIN users u ON u.id = gm.shared_by
+      FROM student_workspace.reading_group_shared_materials gm
+      JOIN student_workspace.knowledge_sources ks ON ks.id = gm.source_id
+      JOIN student_workspace.users u ON u.id = gm.shared_by
       WHERE gm.group_id = ${groupId} ORDER BY gm.created_at DESC
     `;
-    const topRows = await this.sql`SELECT * FROM reading_group_topics WHERE group_id = ${groupId} ORDER BY created_at ASC`;
-    const evtRows = await this.sql`SELECT * FROM reading_group_events WHERE group_id = ${groupId} ORDER BY starts_at ASC`;
+    const topRows = await this.sql`SELECT * FROM student_workspace.reading_group_topics WHERE group_id = ${groupId} ORDER BY created_at ASC`;
+    const evtRows = await this.sql`SELECT * FROM student_workspace.reading_group_events WHERE group_id = ${groupId} ORDER BY starts_at ASC`;
     const invRows = ['owner', 'admin'].includes(membership.role)
-      ? await this.sql`SELECT * FROM reading_group_invitations WHERE group_id = ${groupId} AND revoked_at IS NULL ORDER BY created_at DESC`
+      ? await this.sql`SELECT * FROM student_workspace.reading_group_invitations WHERE group_id = ${groupId} AND revoked_at IS NULL ORDER BY created_at DESC`
       : [];
     const reqRows = ['owner', 'admin'].includes(membership.role)
       ? await this.sql`
           SELECT jr.*, u.full_name AS user_name, u.institution AS user_institution
-          FROM reading_group_join_requests jr JOIN users u ON u.id = jr.user_id
+          FROM student_workspace.reading_group_join_requests jr JOIN student_workspace.users u ON u.id = jr.user_id
           WHERE jr.group_id = ${groupId} AND jr.status = 'pending' ORDER BY jr.created_at ASC
         `
       : [];
@@ -2435,7 +1801,7 @@ export class FireCounselRepository {
       return msg;
     }
     await this.sql`
-      INSERT INTO reading_group_messages (
+      INSERT INTO student_workspace.reading_group_messages (
         id, group_id, sender_id, body, reply_to_id, attachment_source_id,
         attachment_file_id, attachment_file_name, attachment_file_mime_type, attachment_file_size_bytes, attachment_file_expires_at,
         is_ai_assistant
@@ -2475,8 +1841,9 @@ export class FireCounselRepository {
       getPreviewStore().groupMaterials.unshift(mat);
       return mat;
     }
+    await this.ensureShareable(src);
     await this.sql`
-      INSERT INTO reading_group_shared_materials (id, group_id, source_id, shared_by, description)
+      INSERT INTO student_workspace.reading_group_shared_materials (id, group_id, source_id, shared_by, description)
       VALUES (${mat.id}, ${groupId}, ${sourceId}, ${userId}, ${description})
     `;
     return mat;
@@ -2508,7 +1875,7 @@ export class FireCounselRepository {
       return post;
     }
     await this.sql`
-      INSERT INTO reading_group_posts (id, group_id, author_id, title, body, source_id)
+      INSERT INTO student_workspace.reading_group_posts (id, group_id, author_id, title, body, source_id)
       VALUES (${post.id}, ${groupId}, ${userId}, ${input.title}, ${input.body}, ${post.sourceId})
     `;
     return post;
@@ -2530,7 +1897,7 @@ export class FireCounselRepository {
       return reply;
     }
     await this.sql`
-      INSERT INTO reading_group_post_replies (id, post_id, author_id, body)
+      INSERT INTO student_workspace.reading_group_post_replies (id, post_id, author_id, body)
       VALUES (${reply.id}, ${postId}, ${userId}, ${body})
     `;
     return reply;
@@ -2558,7 +1925,7 @@ export class FireCounselRepository {
       return inv;
     }
     await this.sql`
-      INSERT INTO reading_group_invitations (id, group_id, invited_by, invitee_email, token, max_uses, expires_at)
+      INSERT INTO student_workspace.reading_group_invitations (id, group_id, invited_by, invitee_email, token, max_uses, expires_at)
       VALUES (${inv.id}, ${groupId}, ${invitedBy}, ${inv.inviteeEmail}, ${inv.token}, ${inv.maxUses}, ${inv.expiresAt})
     `;
     return inv;
@@ -2571,7 +1938,7 @@ export class FireCounselRepository {
       if (inv) inv.revokedAt = new Date().toISOString();
       return;
     }
-    await this.sql`UPDATE reading_group_invitations SET revoked_at = now() WHERE id = ${invitationId} AND group_id = ${groupId}`;
+    await this.sql`UPDATE student_workspace.reading_group_invitations SET revoked_at = now() WHERE id = ${invitationId} AND group_id = ${groupId}`;
   }
 
   async joinViaToken(token: string, userId: string): Promise<ReadingGroup | null> {
@@ -2587,13 +1954,13 @@ export class FireCounselRepository {
       return (await this.listGroupsForUser(userId)).find((g) => g.id === inv.groupId) ?? null;
     }
     const rows = await this.sql`
-      SELECT * FROM reading_group_invitations
+      SELECT * FROM student_workspace.reading_group_invitations
       WHERE token = ${token} AND revoked_at IS NULL AND uses_count < max_uses AND expires_at > now()
       LIMIT 1
     `;
     if (!rows[0]) return null;
     const inv = rows[0];
-    await this.sql`UPDATE reading_group_invitations SET uses_count = uses_count + 1 WHERE id = ${String(inv.id)}`;
+    await this.sql`UPDATE student_workspace.reading_group_invitations SET uses_count = uses_count + 1 WHERE id = ${String(inv.id)}`;
     await this.addGroupMember(String(inv.group_id), userId, 'member');
     return (await this.listGroupsForUser(userId)).find((g) => g.id === String(inv.group_id)) ?? null;
   }
@@ -2616,7 +1983,7 @@ export class FireCounselRepository {
       return req;
     }
     await this.sql`
-      INSERT INTO reading_group_join_requests (id, group_id, user_id, message, status)
+      INSERT INTO student_workspace.reading_group_join_requests (id, group_id, user_id, message, status)
       VALUES (${req.id}, ${groupId}, ${userId}, ${message}, 'pending')
     `;
     return req;
@@ -2632,7 +1999,7 @@ export class FireCounselRepository {
       return r.userId;
     }
     const rows = await this.sql`
-      UPDATE reading_group_join_requests SET status = ${decision}, reviewed_by = ${reviewerId}
+      UPDATE student_workspace.reading_group_join_requests SET status = ${decision}, reviewed_by = ${reviewerId}
       WHERE id = ${requestId} AND group_id = ${groupId}
       RETURNING user_id
     `;
@@ -2658,7 +2025,7 @@ export class FireCounselRepository {
       return top;
     }
     await this.sql`
-      INSERT INTO reading_group_topics (id, group_id, title, target_date, completed_by_users, created_by)
+      INSERT INTO student_workspace.reading_group_topics (id, group_id, title, target_date, completed_by_users, created_by)
       VALUES (${top.id}, ${groupId}, ${title}, ${targetDate ?? null}, '[]'::jsonb, ${userId})
     `;
     return top;
@@ -2676,11 +2043,11 @@ export class FireCounselRepository {
       }
       return t;
     }
-    const rows = await this.sql`SELECT * FROM reading_group_topics WHERE id = ${topicId} AND group_id = ${groupId} LIMIT 1`;
+    const rows = await this.sql`SELECT * FROM student_workspace.reading_group_topics WHERE id = ${topicId} AND group_id = ${groupId} LIMIT 1`;
     if (!rows[0]) return null;
     const list: string[] = (rows[0].completed_by_users as string[]) ?? [];
     const next = list.includes(userId) ? list.filter((id) => id !== userId) : [...list, userId];
-    await this.sql`UPDATE reading_group_topics SET completed_by_users = ${JSON.stringify(next)}::jsonb WHERE id = ${topicId}`;
+    await this.sql`UPDATE student_workspace.reading_group_topics SET completed_by_users = ${JSON.stringify(next)}::jsonb WHERE id = ${topicId}`;
     return {
       id: topicId,
       groupId,
@@ -2714,7 +2081,7 @@ export class FireCounselRepository {
       return evt;
     }
     await this.sql`
-      INSERT INTO reading_group_events (id, group_id, title, description, event_type, starts_at, created_by)
+      INSERT INTO student_workspace.reading_group_events (id, group_id, title, description, event_type, starts_at, created_by)
       VALUES (${evt.id}, ${groupId}, ${input.title}, ${input.description}, ${input.eventType}, ${input.startsAt}, ${userId})
     `;
     return evt;
@@ -2728,7 +2095,7 @@ export class FireCounselRepository {
       return;
     }
     await this.sql`
-      INSERT INTO reading_group_reports (id, group_id, reporter_id, target_type, target_id, reason)
+      INSERT INTO student_workspace.reading_group_reports (id, group_id, reporter_id, target_type, target_id, reason)
       VALUES (${id}, ${groupId}, ${reporterId}, ${targetType}, ${targetId}, ${reason})
     `;
   }
@@ -2743,7 +2110,7 @@ export class FireCounselRepository {
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
     const rows = await this.sql`
-      SELECT * FROM notifications WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 60
+      SELECT * FROM student_workspace.notifications WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 60
     `;
     return rows.map((r) => ({
       id: String(r.id),
@@ -2788,7 +2155,7 @@ export class FireCounselRepository {
       return rec;
     }
     const rows = await this.sql`
-      INSERT INTO notifications (id, user_id, type, title, body, target_type, target_id, idempotency_key)
+      INSERT INTO student_workspace.notifications (id, user_id, type, title, body, target_type, target_id, idempotency_key)
       VALUES (${id}, ${input.userId}, ${input.type}, ${input.title}, ${input.body}, ${input.targetType ?? null}, ${input.targetId ?? null}, ${input.idempotencyKey})
       ON CONFLICT (idempotency_key) DO NOTHING
       RETURNING id
@@ -2804,7 +2171,7 @@ export class FireCounselRepository {
       if (n && !n.readAt) n.readAt = new Date().toISOString();
       return;
     }
-    await this.sql`UPDATE notifications SET read_at = now() WHERE id = ${notificationId} AND user_id = ${userId} AND read_at IS NULL`;
+    await this.sql`UPDATE student_workspace.notifications SET read_at = now() WHERE id = ${notificationId} AND user_id = ${userId} AND read_at IS NULL`;
   }
 
   async markAllNotificationsRead(userId: string): Promise<void> {
@@ -2816,7 +2183,7 @@ export class FireCounselRepository {
       });
       return;
     }
-    await this.sql`UPDATE notifications SET read_at = now() WHERE user_id = ${userId} AND read_at IS NULL`;
+    await this.sql`UPDATE student_workspace.notifications SET read_at = now() WHERE user_id = ${userId} AND read_at IS NULL`;
   }
 
   async getNotificationPreferences(userId: string): Promise<NotificationPreferences> {
@@ -2824,7 +2191,7 @@ export class FireCounselRepository {
     if (!this.sql) {
       return getPreviewStore().preferences.get(userId) ?? DEFAULT_PREFS(userId);
     }
-    const rows = await this.sql`SELECT * FROM notification_preferences WHERE user_id = ${userId} LIMIT 1`;
+    const rows = await this.sql`SELECT * FROM student_workspace.notification_preferences WHERE user_id = ${userId} LIMIT 1`;
     if (!rows[0]) return DEFAULT_PREFS(userId);
     const r = rows[0];
     return {
@@ -2847,7 +2214,7 @@ export class FireCounselRepository {
       return next;
     }
     await this.sql`
-      INSERT INTO notification_preferences (user_id, email_enabled, exam_reminders, results_ready, group_chat_mode, group_discussions, shared_materials, updated_at)
+      INSERT INTO student_workspace.notification_preferences (user_id, email_enabled, exam_reminders, results_ready, group_chat_mode, group_discussions, shared_materials, updated_at)
       VALUES (${userId}, ${next.emailEnabled}, ${next.examReminders}, ${next.resultsReady}, ${next.groupChatMode}, ${next.groupDiscussions}, ${next.sharedMaterials}, now())
       ON CONFLICT (user_id) DO UPDATE SET
         email_enabled = EXCLUDED.email_enabled,
@@ -2869,7 +2236,7 @@ export class FireCounselRepository {
       return;
     }
     await this.sql`
-      INSERT INTO audit_logs (id, actor_id, action, resource_type, resource_id, details)
+      INSERT INTO student_workspace.audit_logs (id, actor_id, action, resource_type, resource_id, details)
       VALUES (${id}, ${actorId}, ${action}, ${resourceType}, ${resourceId}, ${JSON.stringify(details)}::jsonb)
     `;
   }
@@ -2899,12 +2266,12 @@ export class FireCounselRepository {
     if (!this.sql) {
       return structuredClone(getPreviewStore().workspaceConfig);
     }
-    const rows = await this.sql`SELECT * FROM workspace_config WHERE id = 'global' LIMIT 1`;
+    const rows = await this.sql`SELECT * FROM student_workspace.workspace_config WHERE id = 'global' LIMIT 1`;
     if (!rows[0]) {
       const nowIso = new Date().toISOString();
       const defJson = JSON.stringify(DEFAULT_PUBLISHED_WORKSPACE_CONFIG);
       await this.sql`
-        INSERT INTO workspace_config (id, version, draft_config, published_config, published_at, updated_at)
+        INSERT INTO student_workspace.workspace_config (id, version, draft_config, published_config, published_at, updated_at)
         VALUES ('global', 1, ${defJson}::jsonb, ${defJson}::jsonb, now(), now())
         ON CONFLICT (id) DO NOTHING
       `;
@@ -2953,7 +2320,7 @@ export class FireCounselRepository {
     }
     await this.getAdminConfigBundle();
     await this.sql`
-      UPDATE workspace_config
+      UPDATE student_workspace.workspace_config
       SET draft_config = ${JSON.stringify(merged)}::jsonb, updated_by = ${actorId}, updated_at = now()
       WHERE id = 'global'
     `;
@@ -2980,7 +2347,7 @@ export class FireCounselRepository {
     }
     const jsonStr = JSON.stringify(merged);
     await this.sql`
-      UPDATE workspace_config
+      UPDATE student_workspace.workspace_config
       SET draft_config = ${jsonStr}::jsonb,
           published_config = ${jsonStr}::jsonb,
           version = version + 1,
@@ -3000,49 +2367,12 @@ export class FireCounselRepository {
     return this.saveDraftWorkspaceConfig(actorId, structuredClone(DEFAULT_PUBLISHED_WORKSPACE_CONFIG));
   }
 
-  async hasAdminAccount(): Promise<boolean> {
-    await this.ensureInitialized();
-    if (!this.sql) {
-      return getPreviewStore().users.some((u) => u.role === 'admin');
-    }
-    const rows = await this.sql`SELECT COUNT(*)::int AS cnt FROM users WHERE role = 'admin'`;
-    return Number(rows[0]?.cnt ?? 0) > 0;
-  }
-
-  async createInitialAdmin(input: {
-    email: string;
-    username: string;
-    fullName: string;
-    passwordHash: string;
-  }): Promise<UserProfile> {
-    await this.ensureInitialized();
-    const id = generateId('admin');
-    const profile: UserProfile = {
-      id,
-      email: input.email.toLowerCase(),
-      username: input.username.toLowerCase(),
-      fullName: input.fullName,
-      institution: 'Fire Counsel Studio',
-      academicLevel: 'Administrator',
-      role: 'admin',
-    };
-    if (!this.sql) {
-      getPreviewStore().users.push({ ...profile, passwordHash: input.passwordHash });
-      return profile;
-    }
-    await this.sql`
-      INSERT INTO users (id, email, username, full_name, institution, academic_level, password_hash, role)
-      VALUES (${id}, ${profile.email}, ${profile.username}, ${profile.fullName}, ${profile.institution}, ${profile.academicLevel}, ${input.passwordHash}, 'admin')
-    `;
-    return profile;
-  }
-
   async adminListUsers(): Promise<UserProfile[]> {
     await this.ensureInitialized();
     if (!this.sql) {
-      return getPreviewStore().users.map(({ passwordHash: _, ...rest }) => rest);
+      return getPreviewStore().users.map((u) => ({ ...u }));
     }
-    const rows = await this.sql`SELECT id, email, username, full_name, institution, academic_level, avatar_url, role FROM users ORDER BY created_at DESC`;
+    const rows = await this.sql`SELECT id, email, username, full_name, institution, academic_level, avatar_url, role FROM student_workspace.users ORDER BY created_at DESC`;
     return rows.map(mapUserProfile);
   }
 
@@ -3063,7 +2393,7 @@ export class FireCounselRepository {
       return next;
     }
     await this.sql`
-      UPDATE users SET
+      UPDATE student_workspace.users SET
         full_name = ${next.fullName},
         institution = ${next.institution},
         academic_level = ${next.academicLevel},
@@ -3082,7 +2412,7 @@ export class FireCounselRepository {
       store.users.splice(idx, 1);
       return true;
     }
-    const res = await this.sql`DELETE FROM users WHERE id = ${userId} RETURNING id`;
+    const res = await this.sql`DELETE FROM student_workspace.users WHERE id = ${userId} RETURNING id`;
     return res.length > 0;
   }
 
@@ -3096,7 +2426,7 @@ export class FireCounselRepository {
       return subject;
     }
     await this.sql`
-      INSERT INTO subjects (id, code, name, jurisdiction, description)
+      INSERT INTO student_workspace.subjects (id, code, name, jurisdiction, description)
       VALUES (${subject.id}, ${subject.code}, ${subject.name}, ${subject.jurisdiction}, ${subject.description})
       ON CONFLICT (id) DO UPDATE SET
         code = EXCLUDED.code,
@@ -3116,7 +2446,7 @@ export class FireCounselRepository {
       store.subjects.splice(idx, 1);
       return true;
     }
-    const res = await this.sql`DELETE FROM subjects WHERE id = ${subjectId} RETURNING id`;
+    const res = await this.sql`DELETE FROM student_workspace.subjects WHERE id = ${subjectId} RETURNING id`;
     return res.length > 0;
   }
 
@@ -3125,7 +2455,7 @@ export class FireCounselRepository {
     if (!this.sql) {
       return [...getPreviewStore().sources].sort((a, b) => a.title.localeCompare(b.title));
     }
-    const rows = await this.sql`SELECT * FROM knowledge_sources ORDER BY subject_id, title ASC`;
+    const rows = await this.sql`SELECT * FROM student_workspace.knowledge_sources WHERE owner_id IS NULL AND visibility <> 'library' ORDER BY subject_id, title ASC`;
     return rows.map(mapSourceRow);
   }
 
@@ -3143,7 +2473,7 @@ export class FireCounselRepository {
       return full;
     }
     await this.sql`
-      INSERT INTO knowledge_sources (
+      INSERT INTO student_workspace.knowledge_sources (
         id, subject_id, parent_id, source_type, title, citation, court, year,
         jurisdiction, content_full, content_summary, coverage_completeness,
         verification_status, visibility, owner_id, keywords
@@ -3180,7 +2510,7 @@ export class FireCounselRepository {
       store.sources.splice(idx, 1);
       return true;
     }
-    const res = await this.sql`DELETE FROM knowledge_sources WHERE id = ${sourceId} RETURNING id`;
+    const res = await this.sql`DELETE FROM student_workspace.knowledge_sources WHERE id = ${sourceId} RETURNING id`;
     return res.length > 0;
   }
 
@@ -3189,13 +2519,11 @@ export class FireCounselRepository {
     if (!this.sql) {
       return [...getPreviewStore().exams].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
-    const rows = await this.sql`SELECT id, owner_id FROM exams ORDER BY created_at DESC`;
-    const list: ExamRecord[] = [];
-    for (const r of rows) {
-      const ex = await this.getExamById(String(r.id), String(r.owner_id));
-      if (ex) list.push(ex);
-    }
-    return list;
+    const rows = await this.sql`
+      SELECT e.*, s.name AS subject_name FROM student_workspace.exams e
+      LEFT JOIN student_workspace.subjects s ON s.id = e.subject_id ORDER BY e.created_at DESC LIMIT 200
+    `;
+    return this.hydrateExams(rows);
   }
 
   async adminUpdateExam(examId: string, patch: { title?: string; description?: string; instructions?: string; status?: ExamRecord['status']; durationMinutes?: number; totalMarks?: number; passMark?: number }): Promise<ExamRecord | null> {
@@ -3206,13 +2534,13 @@ export class FireCounselRepository {
       Object.assign(ex, patch, { updatedAt: new Date().toISOString() });
       return structuredClone(ex);
     }
-    const rows = await this.sql`SELECT owner_id FROM exams WHERE id = ${examId} LIMIT 1`;
+    const rows = await this.sql`SELECT owner_id FROM student_workspace.exams WHERE id = ${examId} LIMIT 1`;
     if (!rows[0]) return null;
     const ownerId = String(rows[0].owner_id);
     const cur = await this.getExamById(examId, ownerId);
     if (!cur) return null;
     await this.sql`
-      UPDATE exams SET
+      UPDATE student_workspace.exams SET
         title = ${patch.title ?? cur.title},
         description = ${patch.description ?? cur.description},
         instructions = ${patch.instructions ?? cur.instructions},
@@ -3235,7 +2563,7 @@ export class FireCounselRepository {
       store.exams.splice(idx, 1);
       return true;
     }
-    const res = await this.sql`DELETE FROM exams WHERE id = ${examId} RETURNING id`;
+    const res = await this.sql`DELETE FROM student_workspace.exams WHERE id = ${examId} RETURNING id`;
     return res.length > 0;
   }
 
@@ -3250,9 +2578,9 @@ export class FireCounselRepository {
     }
     const rows = await this.sql`
       SELECT g.*, s.name AS subject_name,
-        (SELECT COUNT(*)::int FROM reading_group_members gm WHERE gm.group_id = g.id) AS member_count
-      FROM reading_groups g
-      LEFT JOIN subjects s ON s.id = g.subject_id
+        (SELECT COUNT(*)::int FROM student_workspace.reading_group_members gm WHERE gm.group_id = g.id) AS member_count
+      FROM student_workspace.reading_groups g
+      LEFT JOIN student_workspace.subjects s ON s.id = g.subject_id
       ORDER BY g.created_at DESC
     `;
     return rows.map((r) => ({
@@ -3287,7 +2615,7 @@ export class FireCounselRepository {
     const cur = list.find((g) => g.id === groupId);
     if (!cur) return null;
     await this.sql`
-      UPDATE reading_groups SET
+      UPDATE student_workspace.reading_groups SET
         name = ${patch.name ?? cur.name},
         description = ${patch.description ?? cur.description},
         privacy = ${patch.privacy ?? cur.privacy},
@@ -3309,7 +2637,7 @@ export class FireCounselRepository {
       store.groups.splice(idx, 1);
       return true;
     }
-    const res = await this.sql`DELETE FROM reading_groups WHERE id = ${groupId} RETURNING id`;
+    const res = await this.sql`DELETE FROM student_workspace.reading_groups WHERE id = ${groupId} RETURNING id`;
     return res.length > 0;
   }
 
@@ -3329,7 +2657,7 @@ export class FireCounselRepository {
           createdAt: a.createdAt,
         }));
     }
-    const rows = await this.sql`SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT ${limit}`;
+    const rows = await this.sql`SELECT * FROM student_workspace.audit_logs ORDER BY created_at DESC LIMIT ${limit}`;
     return rows.map((r) => ({
       id: String(r.id),
       actorId: String(r.actor_id ?? ''),
@@ -3340,20 +2668,6 @@ export class FireCounselRepository {
       createdAt: new Date(String(r.created_at)).toISOString(),
     }));
   }
-}
-
-function mapUserRow(r: Record<string, unknown>): StoredUser {
-  return {
-    id: String(r.id),
-    email: String(r.email),
-    username: String(r.username),
-    fullName: String(r.full_name),
-    institution: String(r.institution),
-    academicLevel: String(r.academic_level),
-    avatarUrl: r.avatar_url ? String(r.avatar_url) : undefined,
-    role: String(r.role) as UserProfile['role'],
-    passwordHash: String(r.password_hash),
-  };
 }
 
 function mapUserProfile(r: Record<string, unknown>): UserProfile {

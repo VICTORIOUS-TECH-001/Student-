@@ -1,80 +1,82 @@
-// Client API wrapper — holds Bearer session token strictly in memory (never localStorage)
+// API client. The session token stays in memory, never in browser storage. When
+// it runs out, the Google sign-in Firebase keeps is exchanged for a new one.
+import type { UserProfile } from '../shared/types.ts';
+import { currentIdToken, signOutOfGoogle } from './firebase.ts';
 
-let inMemoryToken: string | null = null;
-let activeDemoProfileId: 'user-hillary' | 'user-chidi' | null = null;
+let sessionToken: string | null = null;
+let sampleSession = false;
+let renewing: Promise<UserProfile | null> | null = null;
 
-export function setAuthToken(token: string | null, demoProfileId?: 'user-hillary' | 'user-chidi' | null) {
-  inMemoryToken = token;
-  if (demoProfileId !== undefined) {
-    activeDemoProfileId = demoProfileId;
-  }
-}
+export const getAuthToken = () => sessionToken;
 
-export function getAuthToken(): string | null {
-  return inMemoryToken;
-}
-
-export async function apiFetch<T = any>(path: string, options: RequestInit = {}): Promise<T> {
-  const buildHeaders = () => {
-    const headers = new Headers(options.headers || {});
-    if (!headers.has('Content-Type') && options.body && typeof options.body === 'string') {
-      headers.set('Content-Type', 'application/json');
-    }
-    if (inMemoryToken) {
-      headers.set('Authorization', `Bearer ${inMemoryToken}`);
-    }
-    return headers;
-  };
-
-  const execute = async (): Promise<Response> => {
-    try {
-      return await fetch(path, { ...options, headers: buildHeaders() });
-    } catch (err) {
-      await new Promise((r) => setTimeout(r, 350));
-      try {
-        return await fetch(path, { ...options, headers: buildHeaders() });
-      } catch {
-        throw new Error(
-          err instanceof Error && err.message
-            ? `Network connection interrupted (${err.message}). Please try again.`
-            : 'Network connection interrupted. Please try again.'
-        );
-      }
-    }
-  };
-
-  let res = await execute();
-
-  // If the preview server restarted with a fresh ephemeral signing secret, recover active preview profile cleanly
-  if (res.status === 401 && activeDemoProfileId && !path.startsWith('/api/auth/')) {
-    try {
-      const reauth = await fetch('/api/auth/demo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: activeDemoProfileId }),
-      });
-      if (reauth.ok) {
-        const reauthData = await reauth.json();
-        if (reauthData?.token) {
-          inMemoryToken = reauthData.token;
-          res = await execute();
-        }
-      }
-    } catch {
-      // Fall through to standard 401 handling
-    }
-  }
-
+async function readResponse(res: Response): Promise<any> {
   const text = await res.text();
-  let data: any = {};
+  let data: any;
   try {
     data = text ? JSON.parse(text) : {};
   } catch {
-    data = { error: text || `Request failed with status ${res.status}` };
+    data = {};
   }
+  if (!res.ok) throw new Error(data.error || (res.status === 413 ? 'That file is too large.' : 'The server did not answer properly. Try again in a moment.'));
+  return data;
+}
 
-  if (!res.ok) {
-    throw new Error(data?.error || data?.message || `HTTP ${res.status}`);
+async function requestSession(): Promise<UserProfile | null> {
+  const idToken = sampleSession ? null : await currentIdToken();
+  if (!idToken && !sampleSession) return null;
+  const res = await fetch(sampleSession ? '/api/auth/sample' : '/api/auth/firebase', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken }),
+  });
+  const { token, user } = await readResponse(res);
+  sessionToken = token;
+  return user;
+}
+
+/** Opens a session for the Google account signed in on this browser, if any. */
+export function openSession(): Promise<UserProfile | null> {
+  renewing ??= requestSession().finally(() => {
+    renewing = null;
+  });
+  return renewing;
+}
+
+export function openSampleSession(): Promise<UserProfile | null> {
+  sampleSession = true;
+  return openSession();
+}
+
+export async function closeSession(): Promise<void> {
+  sessionToken = null;
+  sampleSession = false;
+  await signOutOfGoogle();
+}
+
+/** fetch with the session, renewed once if it has run out. */
+export async function authorizedFetch(path: string, options: RequestInit = {}): Promise<Response> {
+  const send = () => {
+    const headers = new Headers(options.headers);
+    if (typeof options.body === 'string' && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    if (sessionToken) headers.set('Authorization', `Bearer ${sessionToken}`);
+    return fetch(path, { ...options, headers });
+  };
+  // Only reads are repeated by themselves: repeating a save or an AI request could do it twice.
+  const isRead = !options.method || options.method === 'GET';
+  try {
+    let res = await send().catch(async (error) => {
+      if (!isRead) throw error;
+      await new Promise((r) => setTimeout(r, 400));
+      return send();
+    });
+    if (res.status === 401 && (await openSession())) res = await send();
+    return res;
+  } catch (error) {
+    if (error instanceof TypeError) throw new Error('The connection was interrupted. Check your internet and try again.');
+    throw error;
   }
-  return data as T;
+}
+
+export async function apiFetch<T = any>(path: string, options: RequestInit = {}): Promise<T> {
+  return readResponse(await authorizedFetch(path, options));
 }

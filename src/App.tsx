@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { apiFetch, getAuthToken, setAuthToken } from './lib/api.ts';
+import { apiFetch, closeSession, getAuthToken, openSession } from './lib/api.ts';
+import { useOldData } from './lib/moveOldData.ts';
 import { WorkspaceShell } from './components/WorkspaceShell.tsx';
 import { OverviewPage } from './components/OverviewPage.tsx';
 import { LibraryPage } from './components/LibraryPage.tsx';
@@ -12,7 +13,8 @@ import { SharedWithMePage } from './components/SharedWithMePage.tsx';
 import { NotificationsPage } from './components/NotificationsPage.tsx';
 import { SettingsPage } from './components/SettingsPage.tsx';
 import { AdminStudioApp } from './components/AdminStudioApp.tsx';
-import { AuthModal } from './components/AuthModal.tsx';
+import { SignInPage } from './components/SignInPage.tsx';
+import { StudyCoachPage } from './components/StudyCoachPage.tsx';
 import { WorkspaceConfigProvider } from './lib/workspaceConfig.tsx';
 import type {
   DirectSharedMaterial,
@@ -23,6 +25,7 @@ import type {
   NotificationRecord,
   PublicWorkspaceConfig,
   ReadingGroup,
+  StudyOverview,
   SubjectRecord,
   SystemHealthStatus,
   UserProfile,
@@ -39,7 +42,9 @@ function StudentWorkspaceApp() {
   const [darkMode, setDarkMode] = useState(true);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [booting, setBooting] = useState(true);
+  const [ready, setReady] = useState(false);
+  const [study, setStudy] = useState<StudyOverview | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
 
   // Core workspace data
@@ -70,6 +75,8 @@ function StudentWorkspaceApp() {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
 
+  const loadStudy = useCallback(async () => setStudy(await apiFetch<StudyOverview>('/api/study')), []);
+
   const loadWorkspaceData = useCallback(async () => {
     const [
       cfgRes,
@@ -83,6 +90,7 @@ function StudentWorkspaceApp() {
       notifRes,
       prefRes,
       sharedRes,
+      studyRes,
     ] = await Promise.all([
       apiFetch<PublicWorkspaceConfig>('/api/workspace-config').catch(() => null),
       apiFetch<SystemHealthStatus>('/api/health'),
@@ -95,6 +103,7 @@ function StudentWorkspaceApp() {
       apiFetch<{ notifications: NotificationRecord[] }>('/api/notifications'),
       apiFetch<{ preferences: NotificationPreferences }>('/api/notification-preferences'),
       apiFetch<{ incoming: DirectSharedMaterial[]; outgoing: DirectSharedMaterial[] }>('/api/shared-materials'),
+      apiFetch<StudyOverview>('/api/study'),
     ]);
 
     if (cfgRes) setWorkspaceConfig(cfgRes);
@@ -108,6 +117,8 @@ function StudentWorkspaceApp() {
     setNotifications(notifRes.notifications);
     setPreferences(prefRes.preferences);
     setSharedData(sharedRes);
+    setStudy(studyRes);
+    setReady(true);
   }, []);
 
   useEffect(() => {
@@ -116,30 +127,51 @@ function StudentWorkspaceApp() {
     }
   }, [workspaceConfig]);
 
-  // Bootstrap authenticated student session in memory
+  const handleSignedIn = useCallback(async (nextUser: UserProfile) => {
+    setBootError(null);
+    setUser(nextUser);
+    try {
+      await loadWorkspaceData();
+    } catch (err) {
+      setBootError(err instanceof Error ? err.message : 'Your workspace could not be loaded.');
+    }
+  }, [loadWorkspaceData]);
+
+  // Continue with the Google account already signed in on this browser.
   useEffect(() => {
     async function boot() {
       try {
-        if (!getAuthToken()) {
-          const res = await apiFetch<{ token: string; user: UserProfile }>('/api/auth/demo', {
-            method: 'POST',
-            body: JSON.stringify({ userId: 'user-hillary' }),
-          });
-          setAuthToken(res.token, 'user-hillary');
-          setUser(res.user);
-        }
-        await loadWorkspaceData();
+        setHealth(await apiFetch<SystemHealthStatus>('/api/health'));
+        const known = await openSession();
+        if (known) await handleSignedIn(known);
       } catch (err) {
-        setBootError(err instanceof Error ? err.message : 'Failed to initialize Fire Counsel workspace');
+        setBootError(err instanceof Error ? err.message : 'Your workspace could not be opened.');
+      } finally {
+        setBooting(false);
       }
     }
     void boot();
-  }, [loadWorkspaceData]);
+  }, [handleSignedIn]);
+
+  const movedMessage = useOldData(Boolean(user), loadStudy);
+
+  async function handleSignOut() {
+    await closeSession();
+    // Start clean, so nothing of this student stays on a shared computer.
+    window.location.assign('/');
+  }
 
   // Listen for real-time notifications over WebSocket when available
   useEffect(() => {
     const token = getAuthToken();
-    if (!token || !user) return;
+    if (!token || !user || !health) return;
+    if (health.realtimeMode !== 'websocket') {
+      const timer = window.setInterval(() => {
+        if (document.hidden) return;
+        void apiFetch<{ notifications: NotificationRecord[] }>('/api/notifications').then((r) => setNotifications(r.notifications)).catch(() => {});
+      }, 60_000);
+      return () => window.clearInterval(timer);
+    }
     let ws: WebSocket | null = null;
     try {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -161,15 +193,7 @@ function StudentWorkspaceApp() {
       // ignore on Edge polling mode
     }
     return () => ws?.close();
-  }, [user?.id]);
-
-  async function handleAuthenticatedUser(nextUser: UserProfile) {
-    setUser(nextUser);
-    setActiveExamForPlayer(null);
-    setSelectedGroupId(null);
-    setSelectedAttemptId(null);
-    await loadWorkspaceData();
-  }
+  }, [user?.id, health?.realtimeMode]);
 
   function handleStartExam(examId: string) {
     const target = exams.find((e) => e.id === examId);
@@ -199,21 +223,36 @@ function StudentWorkspaceApp() {
     }
   }
 
+  if (!booting && !user) {
+    return (
+      <SignInPage
+        title="Fire Counsel Student Workspace"
+        intro="Use the Google account you use on Fire Counsel. Your courses, results and AI memory are already here."
+        sampleAvailable={health?.sampleSignIn}
+        initialError={bootError}
+        onSignedIn={(u) => void handleSignedIn(u)}
+      />
+    );
+  }
+
   if (bootError) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#040406] glass-tile-canvas text-white p-6">
-        <div className="max-w-md rounded-2xl border border-red-500/30 glass-tile p-6 text-center space-y-3">
-          <h1 className="font-display text-xl font-semibold">Workspace Connection Error</h1>
-          <p className="text-xs text-neutral-400">{bootError}</p>
+      <div className="min-h-screen flex items-center justify-center bg-[#F6F5F2] dark:bg-[#040406] glass-tile-canvas text-neutral-900 dark:text-white p-6">
+        <div className="max-w-md rounded-2xl border border-red-500/30 glass-tile p-6 text-center space-y-4">
+          <h1 className="font-display text-xl font-semibold">Your workspace did not open</h1>
+          <p className="text-sm">{bootError}</p>
+          <button type="button" onClick={() => window.location.reload()} className="rounded-xl bg-[#C2410C] px-5 py-2.5 text-sm font-semibold text-white">
+            Try again
+          </button>
         </div>
       </div>
     );
   }
 
-  if (!user) {
+  if (!user || !ready || !study) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#040406] glass-tile-canvas text-neutral-300 text-sm">
-        Loading workspace...
+      <div className="min-h-screen flex items-center justify-center bg-[#F6F5F2] dark:bg-[#040406] glass-tile-canvas text-neutral-700 dark:text-neutral-300 text-sm" role="status">
+        Opening your workspace...
       </div>
     );
   }
@@ -251,12 +290,15 @@ function StudentWorkspaceApp() {
         searchQuery={globalSearch}
         onSearchChange={setGlobalSearch}
         onSearchSubmit={() => setActiveTab('library')}
-        onOpenAccountModal={() => setAuthModalOpen(true)}
+        onSignOut={() => void handleSignOut()}
       >
         {workspaceConfig?.workspace.announcementEnabled && workspaceConfig.workspace.announcementBanner.trim() && (
           <div className="mb-5 rounded-xl border border-[#F97316]/35 bg-[#EA580C]/12 px-4 py-2.5 text-xs font-medium text-[#EA580C] dark:text-[#FDBA74]">
             {workspaceConfig.workspace.announcementBanner}
           </div>
+        )}
+        {movedMessage && (
+          <p role="status" className="mb-5 rounded-xl border border-[#F97316]/35 bg-[#EA580C]/10 px-4 py-3 text-sm">{movedMessage}</p>
         )}
       {activeExamForPlayer ? (
         <ExamPlayerPage
@@ -276,7 +318,7 @@ function StudentWorkspaceApp() {
               attempts={attempts}
               groups={groups}
               notifications={notifications}
-              health={health}
+              study={study}
               onNavigate={setActiveTab}
               onOpenCreateExam={() => {
                 setPreselectedSource(null);
@@ -291,6 +333,19 @@ function StudentWorkspaceApp() {
               onOpenGroup={(groupId) => {
                 setSelectedGroupId(groupId);
                 setActiveTab('groups');
+              }}
+            />
+          )}
+
+          {activeTab === 'coach' && (
+            <StudyCoachPage
+              study={study}
+              sources={sources}
+              onRefresh={loadStudy}
+              onPractise={() => {
+                setPreselectedSource(null);
+                setWizardOpen(true);
+                setActiveTab('exams');
               }}
             />
           )}
@@ -339,6 +394,8 @@ function StudentWorkspaceApp() {
           {activeTab === 'schedule' && (
             <SchedulePage
               exams={exams}
+              tasks={study.tasks}
+              onRefreshTasks={loadStudy}
               onStartExam={handleStartExam}
               onCreateExam={() => {
                 setPreselectedSource(null);
@@ -355,6 +412,7 @@ function StudentWorkspaceApp() {
               sources={sources}
               selectedAttemptId={selectedAttemptId}
               onSelectAttempt={setSelectedAttemptId}
+              fireCounselResults={study.fireCounselResults}
               onRefreshAttempts={loadWorkspaceData}
               onPracticeFromSource={(src) => {
                 setPreselectedSource(src);
@@ -413,16 +471,11 @@ function StudentWorkspaceApp() {
               user={user}
               health={health}
               onUserUpdated={(updated) => setUser(updated)}
+              onSignOut={() => void handleSignOut()}
             />
           )}
         </>
       )}
-
-        <AuthModal
-          open={authModalOpen}
-          onClose={() => setAuthModalOpen(false)}
-          onAuthenticated={handleAuthenticatedUser}
-        />
       </WorkspaceShell>
     </WorkspaceConfigProvider>
   );

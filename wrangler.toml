@@ -3,24 +3,21 @@ main = "worker/index.ts"
 compatibility_date = "2026-09-01"
 compatibility_flags = ["nodejs_compat"]
 
+[build]
+command = "npx vite build"
+
 [assets]
 directory = "./dist"
 binding = "ASSETS"
-
-# Free Cloudflare Workers AI binding (used automatically when deployed to Cloudflare)
-[ai]
-binding = "AI"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
 
 [vars]
-OPENAI_BASE_URL = "https://api.openai.com/v1"
-OPENAI_MODEL = "gpt-4o-mini"
-CF_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct"
-EMAIL_FROM = "notifications@firecounsel.app"
+AI_TIMEZONE = "Africa/Lagos"
 
-# Configure these secrets via `wrangler secret put <KEY>` before production deploy:
-# - DATABASE_URL (Supabase PostgreSQL / Neon PostgreSQL connection string)
-# - GEMINI_API_KEY
-# - OPENAI_API_KEY
-# - SESSION_SECRET
-# - ADMIN_SETUP_KEY
-# - RESEND_API_KEY
+# Secrets, set with `npx wrangler secret put <NAME>` or in the Cloudflare dashboard:
+# - DATABASE_URL     the same Neon connection string Fire Counsel uses
+# - AI_API_KEY       the same Fire Counsel AI key
+# - SESSION_SECRET   a new random value of at least 32 characters
+# - RESEND_API_KEY, EMAIL_FROM and APP_URL   optional, for email notifications
+# - AI_BASE_URL, AI_DEFAULT_MODEL   only if Fire Counsel sets them

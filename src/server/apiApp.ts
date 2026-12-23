@@ -1,12 +1,21 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
+import type { DatabaseDriver } from './database.ts';
 import { FireCounselRepository } from './db.ts';
+import { ACADEMIC_LEVELS, signInFireCounselAccount } from './fireCounselAccount.ts';
+import { SignInError, verifyFirebaseIdToken } from './firebaseToken.ts';
 import {
+  addCard, addTask, forgetFact, rateReview, recordMarkedExam, rememberFact, rememberFromMessage, removeTask,
+  setRecommendation, setTaskDone, studentBrief, studyOverview, withAiAllowance,
+} from './studyIntelligence.ts';
+import {
+  canReadPdfScripts,
   computeSourceCoverage,
   generateGroundedExam,
   getProviderAvailability,
   gradeQuestionWithRubric,
   runGroupScopedAiAssistant,
+  runStudyTutor,
   testAiRouterConnection,
   transcribeHandwrittenScript,
   type AIRouterEnv,
@@ -15,13 +24,12 @@ import { notifyUser, type NotificationEnv } from './notifications.ts';
 import {
   generateId,
   getSigningSecret,
-  hashPassword,
   sanitizeUntrustedText,
   signSessionToken,
-  verifyPassword,
   verifySessionToken,
 } from './security.ts';
 import type {
+  ExamAttempt,
   ExamQuestion,
   ExamRecord,
   KnowledgeSource,
@@ -35,9 +43,13 @@ import type {
 
 export interface AppEnv extends AIRouterEnv, NotificationEnv {
   DATABASE_URL?: string;
+  /** Opened by server.ts or worker/index.ts from DATABASE_URL. */
+  DB?: DatabaseDriver | null;
   SESSION_SECRET?: string;
-  ADMIN_SETUP_KEY?: string;
+  AI_TIMEZONE?: string;
   APP_URL?: string;
+  /** Local preview only; ignored whenever a database is set. */
+  ALLOW_SAMPLE_SIGN_IN?: string;
 }
 
 export interface RealtimeHooks {
@@ -63,7 +75,18 @@ function checkRateLimit(key: string, maxRequests: number, windowMs: number): boo
 export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks = {}) {
   const app = new Hono();
 
-  const getRepo = (c: any) => new FireCounselRepository(getEnv(c).DATABASE_URL);
+  const getRepo = (c: any) => new FireCounselRepository(getEnv(c).DB);
+  const SESSION_MS = 60 * 60_000;
+  const sampleSignIn = (env: AppEnv) => !env.DATABASE_URL && !env.DB && env.ALLOW_SAMPLE_SIGN_IN === 'true';
+
+  // Known problems carry a status and a message a student can act on. Anything
+  // else is logged here and never shown.
+  app.onError((err, c) => {
+    const status = Number((err as { status?: number }).status);
+    if (status >= 400 && status < 600) return c.json({ error: err.message }, status as 400);
+    console.error('Request failed:', c.req.method, new URL(c.req.url).pathname, err);
+    return c.json({ error: 'Something went wrong on our side. Try again in a moment.' }, 500);
+  });
 
   async function requireAuth(c: any): Promise<{ userId: string; role: string } | null> {
     const authHeader = c.req.header('Authorization') ?? '';
@@ -79,6 +102,14 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
     return { userId: auth.userId, role: 'admin' };
   }
 
+  /** Limits and entitlement keep their own status; engine problems are a 502. */
+  function aiFailure(c: any, err: unknown, fallback: string) {
+    const status = Number((err as { status?: number })?.status);
+    if (status >= 400 && status < 600) return c.json({ error: (err as Error).message }, status);
+    console.error('AI request failed:', err);
+    return c.json({ error: err instanceof z.ZodError || !(err instanceof Error) ? fallback : err.message }, 502);
+  }
+
   // ---- HEALTH & PUBLIC WORKSPACE CONFIG ----
   app.get('/api/health', async (c) => {
     const env = getEnv(c);
@@ -87,7 +118,8 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
     return c.json({
       ok: true,
       databaseMode: repo.mode,
-      intelligenceReady: avail.gemini || avail.openaiCompatible || avail.cloudflareWorkersAi,
+      sampleSignIn: sampleSignIn(env),
+      intelligenceReady: avail.firecounsel || avail.gemini || avail.openaiCompatible || avail.cloudflareWorkersAi,
       providers: {
         // Student-facing endpoints never reveal active vendor routing or API keys
         gemini: false,
@@ -106,81 +138,28 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
   });
 
   // ---- AUTHENTICATION ----
-  app.post('/api/auth/demo', async (c) => {
+  // Google sign-in with the student's Fire Counsel account.
+  app.post('/api/auth/firebase', async (c) => {
     const env = getEnv(c);
-    const repo = getRepo(c);
+    if (!env.DB) throw new SignInError(503, 'The Fire Counsel database is not connected yet.');
+    if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32) {
+      console.error('SESSION_SECRET must be set to at least 32 characters.');
+      throw new SignInError(503, 'Sign-in is not set up on this server yet.');
+    }
     const body = await c.req.json<Record<string, any>>().catch(() => ({} as Record<string, any>));
-    const userId = body.userId === 'user-chidi' ? 'user-chidi' : 'user-hillary';
-    const user = await repo.findUserById(userId);
-    if (!user) return c.json({ error: 'Workspace profile not found' }, 404);
-    const secret = getSigningSecret(env.SESSION_SECRET);
-    const token = await signSessionToken(
-      { userId: user.id, role: user.role, exp: Date.now() + 7 * 86400_000 },
-      secret
-    );
+    const identity = await verifyFirebaseIdToken(String(body.idToken ?? ''));
+    const user = await signInFireCounselAccount(env.DB, identity);
+    const token = await signSessionToken({ userId: user.id, role: user.role, exp: Date.now() + SESSION_MS }, env.SESSION_SECRET);
     return c.json({ token, user });
   });
 
-  app.post('/api/auth/login', async (c) => {
+  // Sample data for local work. Refused whenever a database is configured.
+  app.post('/api/auth/sample', async (c) => {
     const env = getEnv(c);
-    const repo = getRepo(c);
-    const body = await c.req.json<Record<string, any> | null>().catch(() => null);
-    const schema = z.object({ identifier: z.string().min(2), password: z.string().min(4) });
-    const parsed = schema.safeParse(body);
-    if (!parsed.success) return c.json({ error: 'Invalid credentials format' }, 400);
-
-    const user = await repo.findUserByEmailOrUsername(parsed.data.identifier);
-    if (!user) return c.json({ error: 'Invalid email/username or password' }, 401);
-
-    const ok = await verifyPassword(parsed.data.password, user.passwordHash);
-    if (!ok) return c.json({ error: 'Invalid email/username or password' }, 401);
-
-    const secret = getSigningSecret(env.SESSION_SECRET);
-    const token = await signSessionToken(
-      { userId: user.id, role: user.role, exp: Date.now() + 7 * 86400_000 },
-      secret
-    );
-    const { passwordHash: _, ...profile } = user;
-    return c.json({ token, user: profile });
-  });
-
-  app.post('/api/auth/register', async (c) => {
-    const env = getEnv(c);
-    const repo = getRepo(c);
-    const body = await c.req.json<Record<string, any> | null>().catch(() => null);
-    const schema = z.object({
-      email: z.string().email(),
-      username: z.string().min(3).max(32).regex(/^[a-zA-Z0-9_.-]+$/),
-      fullName: z.string().min(2).max(100),
-      institution: z.string().min(2).max(120).default('University of Nigeria, Nsukka'),
-      academicLevel: z.string().min(2).max(40).default('200 Level'),
-      password: z.string().min(8).max(128),
-    });
-    const parsed = schema.safeParse(body);
-    if (!parsed.success) return c.json({ error: 'Invalid registration details', issues: parsed.error.issues }, 400);
-
-    const existingEmail = await repo.findUserByEmailOrUsername(parsed.data.email);
-    const existingUsername = await repo.findUserByEmailOrUsername(parsed.data.username);
-    if (existingEmail || existingUsername) {
-      return c.json({ error: 'An account with this email or username already exists' }, 409);
-    }
-
-    const passwordHash = await hashPassword(parsed.data.password);
-    const user = await repo.createUser({
-      email: parsed.data.email,
-      username: parsed.data.username,
-      fullName: sanitizeUntrustedText(parsed.data.fullName, 100),
-      institution: sanitizeUntrustedText(parsed.data.institution, 120),
-      academicLevel: sanitizeUntrustedText(parsed.data.academicLevel, 40),
-      passwordHash,
-    });
-
-    const secret = getSigningSecret(env.SESSION_SECRET);
-    const token = await signSessionToken(
-      { userId: user.id, role: user.role, exp: Date.now() + 7 * 86400_000 },
-      secret
-    );
-    return c.json({ token, user }, 201);
+    if (!sampleSignIn(env)) return c.json({ error: 'Not found' }, 404);
+    const user = await getRepo(c).findUserById('user-hillary');
+    const token = await signSessionToken({ userId: user!.id, role: user!.role, exp: Date.now() + SESSION_MS }, getSigningSecret(env.SESSION_SECRET));
+    return c.json({ token, user });
   });
 
   app.get('/api/auth/me', async (c) => {
@@ -197,8 +176,7 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
     const body = await c.req.json<Record<string, any>>().catch(() => ({} as Record<string, any>));
     const updated = await getRepo(c).updateUserProfile(auth.userId, {
       fullName: typeof body.fullName === 'string' ? sanitizeUntrustedText(body.fullName, 100) : undefined,
-      institution: typeof body.institution === 'string' ? sanitizeUntrustedText(body.institution, 120) : undefined,
-      academicLevel: typeof body.academicLevel === 'string' ? sanitizeUntrustedText(body.academicLevel, 40) : undefined,
+      academicLevel: ACADEMIC_LEVELS.includes(body.academicLevel) ? body.academicLevel : undefined,
     });
     return c.json({ user: updated });
   });
@@ -214,7 +192,7 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
   app.get('/api/subjects', async (c) => {
     const auth = await requireAuth(c);
     if (!auth) return c.json({ error: 'Authentication required' }, 401);
-    const subjects = await getRepo(c).listSubjects();
+    const subjects = await getRepo(c).listSubjects(auth.userId);
     return c.json({ subjects });
   });
 
@@ -389,7 +367,7 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
     }
 
     const repo = getRepo(c);
-    const existingSubjects = await repo.listSubjects();
+    const existingSubjects = await repo.listSubjects(auth.userId);
 
     let resolvedSubjectId = parsed.data.subjectId?.trim() || existingSubjects[0]?.id || 'contract-law';
     let resolvedCourseName = existingSubjects.find((s) => s.id === resolvedSubjectId)?.name ?? 'Law';
@@ -529,18 +507,8 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
     const questionCount = Math.min(12, Math.max(1, Number(body.questionCount ?? 3)));
     const assessmentFocus = typeof body.assessmentFocus === 'string' ? body.assessmentFocus : undefined;
 
-    const allAccessible = await repo.listAccessibleSources(auth.userId);
-    const sourceMap = new Map(allAccessible.map((s) => [s.id, s]));
-    const retrieved: KnowledgeSource[] = [];
-    for (const sel of exam.selections) {
-      const exact = sourceMap.get(sel.sourceId);
-      if (exact && !retrieved.some((x) => x.id === exact.id)) retrieved.push(exact);
-      for (const child of allAccessible) {
-        if (child.parentId === sel.sourceId && !retrieved.some((x) => x.id === child.id)) {
-          retrieved.push(child);
-        }
-      }
-    }
+    const topic = [exam.title, ...exam.selections.map((s) => s.label), assessmentFocus ?? ''].join(' ');
+    const retrieved = await repo.getSourcesForAi(auth.userId, exam.selections.map((s) => s.sourceId), topic);
 
     if (retrieved.length === 0) {
       return c.json({
@@ -551,13 +519,10 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
 
     try {
       const aiConfig = await repo.getPublishedAiSetup();
-      const generated = await generateGroundedExam(env, {
-        exam,
-        questionCount,
-        sources: retrieved.slice(0, 8),
-        assessmentFocus,
-        aiConfig,
-      });
+      const studentBackground = await studentBrief(env.DB ?? null, auth.userId, exam.subjectName ?? '', exam.selections[0]?.label ?? exam.title);
+      const generated = await withAiAllowance(env.DB ?? null, auth.userId, auth.role === 'admin', 'questions', env, () =>
+        generateGroundedExam(env, { exam, questionCount, sources: retrieved, assessmentFocus, studentBackground, aiConfig })
+      );
       const updated = await repo.saveExamQuestionsAndRubrics(exam.id, auth.userId, generated.questions, 'awaiting_approval');
       if (updated) {
         updated.coverageWarnings = generated.coverageWarnings;
@@ -567,9 +532,7 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
         exam: updated,
       });
     } catch (err) {
-      return c.json({
-        error: err instanceof Error ? err.message : 'Failed to generate examination paper',
-      }, 502);
+      return aiFailure(c, err, 'The examination paper could not be prepared. Try again.');
     }
   });
 
@@ -698,7 +661,10 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
       dataUrl: z.string().min(10).max(7_000_000),
     });
     const parsed = schema.safeParse(body);
-    if (!parsed.success) return c.json({ error: 'Invalid file attachment (max 5MB PNG/JPEG/WEBP/PDF)' }, 400);
+    if (!parsed.success) return c.json({ error: 'Attach a photo (PNG, JPG or WEBP) of up to 5 MB.' }, 400);
+    if (parsed.data.mimeType === 'application/pdf' && !canReadPdfScripts(getEnv(c), await getRepo(c).getPublishedAiSetup())) {
+      return c.json({ error: 'PDF scripts cannot be read here. Take a clear photo of each page and upload the photos.' }, 400);
+    }
 
     try {
       const file = await getRepo(c).addAnswerFile(c.req.param('attemptId'), auth.userId, {
@@ -713,26 +679,42 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
     }
   });
 
+  async function transcribeAttemptFiles(env: AppEnv, repo: FireCounselRepository, attempt: ExamAttempt) {
+    const aiConfig = await repo.getPublishedAiSetup();
+    for (const f of attempt.files) {
+      if (f.transcriptionText) continue;
+      let ocr: Awaited<ReturnType<typeof transcribeHandwrittenScript>>;
+      try {
+        ocr = await transcribeHandwrittenScript(env, {
+          mimeType: f.mimeType,
+          base64Data: f.dataUrl.includes(',') ? f.dataUrl.split(',')[1] : f.dataUrl,
+          filename: f.filename,
+          aiConfig,
+        });
+      } catch (err) {
+        // Never mark a page nobody could read: it would score as a wrong answer.
+        console.error('Handwriting not read:', err);
+        throw new Error(`"${f.filename}" could not be read, so marking stopped. Your script is saved. Choose Retry Marking in My Results.`);
+      }
+      await repo.updateFileTranscription(f.id, attempt.id, ocr.text, ocr.confidence, ocr.lowConfidenceFlagged);
+      Object.assign(f, { transcriptionText: ocr.text, transcriptionConfidence: ocr.confidence, lowConfidenceFlagged: ocr.lowConfidenceFlagged });
+    }
+  }
+
   app.post('/api/exam-attempts/:attemptId/transcribe', async (c) => {
     const auth = await requireAuth(c);
     if (!auth) return c.json({ error: 'Authentication required' }, 401);
+    if (!checkRateLimit(`ocr:${auth.userId}`, 6, 60_000)) return c.json({ error: 'Please wait a minute before trying again.' }, 429);
     const env = getEnv(c);
     const repo = getRepo(c);
     const attempt = await repo.getAttemptById(c.req.param('attemptId'), auth.userId);
     if (!attempt) return c.json({ error: 'Attempt not found' }, 404);
-
-    const transcribedFiles = [];
-    for (const file of attempt.files) {
-      const base64 = file.dataUrl.includes(',') ? file.dataUrl.split(',')[1] : file.dataUrl;
-      const ocr = await transcribeHandwrittenScript(env, {
-        mimeType: file.mimeType,
-        base64Data: base64,
-        filename: file.filename,
-      });
-      await repo.updateFileTranscription(file.id, attempt.id, ocr.text, ocr.confidence, ocr.lowConfidenceFlagged);
-      transcribedFiles.push({ ...file, transcriptionText: ocr.text, transcriptionConfidence: ocr.confidence, lowConfidenceFlagged: ocr.lowConfidenceFlagged });
+    try {
+      await withAiAllowance(env.DB ?? null, auth.userId, auth.role === 'admin', 'extract', env, () => transcribeAttemptFiles(env, repo, attempt));
+      return c.json({ files: attempt.files });
+    } catch (err) {
+      return aiFailure(c, err, 'The page could not be read. Try again.');
     }
-    return c.json({ files: transcribedFiles });
   });
 
   async function executeGradingPipeline(env: AppEnv, repo: FireCounselRepository, attemptId: string, userId: string) {
@@ -741,68 +723,36 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
     const exam = await repo.getExamById(attempt.examId, userId);
     if (!exam) throw new Error('Exam not found');
 
-    const accessible = await repo.listAccessibleSources(userId);
-    const selectedSourceIds = new Set(exam.selections.map((s) => s.sourceId));
-    const sources = accessible.filter(
-      (s) => selectedSourceIds.has(s.id) || (s.parentId && selectedSourceIds.has(s.parentId))
-    );
-
+    const topic = [exam.title, ...exam.questions.map((q) => q.questionText)].join(' ');
+    const sources = await repo.getSourcesForAi(userId, exam.selections.map((s) => s.sourceId), topic);
     const aiConfig = await repo.getPublishedAiSetup();
 
-    // 1. Run transcription on any un-transcribed handwritten/PDF files first
-    for (const f of attempt.files) {
-      if (!f.transcriptionText) {
-        try {
-          const base64 = f.dataUrl.includes(',') ? f.dataUrl.split(',')[1] : f.dataUrl;
-          const ocr = await transcribeHandwrittenScript(env, {
-            mimeType: f.mimeType,
-            base64Data: base64,
-            filename: f.filename,
-            aiConfig,
-          });
-          await repo.updateFileTranscription(f.id, attemptId, ocr.text, ocr.confidence, ocr.lowConfidenceFlagged);
-          f.transcriptionText = ocr.text;
-          f.transcriptionConfidence = ocr.confidence;
-          f.lowConfidenceFlagged = ocr.lowConfidenceFlagged;
-        } catch (err) {
-          await repo.updateFileTranscription(
-            f.id,
-            attemptId,
-            `[OCR pending or unavailable: ${err instanceof Error ? err.message : 'Manual review required'}]`,
-            0.35,
-            true
-          );
-        }
-      }
-    }
+    // 1. Read any handwritten pages first
+    await transcribeAttemptFiles(env, repo, attempt);
 
-    // 2. Grade each question against its frozen rubric
-    const results: QuestionGradingResult[] = [];
-    let totalAwarded = 0;
-    let totalMax = 0;
-
-    for (const q of exam.questions) {
-      const typedAns = attempt.answers.find((a) => a.questionId === q.id)?.answerText ?? '';
-      const fileTranscripts = attempt.files
-        .filter((f) => f.questionId === q.id && f.transcriptionText)
-        .map((f) => `[Handwritten Script: ${f.filename}]\n${f.transcriptionText}`)
-        .join('\n\n');
-      const combinedAnswer = [typedAns, fileTranscripts].filter(Boolean).join('\n\n');
-
-      const graded = await gradeQuestionWithRubric(env, {
-        provider: exam.aiProviderPreference,
-        question: q,
-        studentAnswer: combinedAnswer,
-        sources: sources.length ? sources : accessible.slice(0, 4),
-        customRubricText: exam.customRubricText,
-        markingMode: exam.markingMode,
-        aiConfig,
-      });
-      graded.attemptId = attemptId;
-      results.push(graded);
-      totalAwarded += graded.awardedMarks;
-      totalMax += q.marks;
-    }
+    // 2. Grade each question against its frozen rubric. Questions are marked side
+    // by side, so a full paper takes about as long as its slowest question.
+    const results: QuestionGradingResult[] = await Promise.all(
+      exam.questions.map(async (q) => {
+        const typedAns = attempt.answers.find((a) => a.questionId === q.id)?.answerText ?? '';
+        const fileTranscripts = attempt.files
+          .filter((f) => f.questionId === q.id && f.transcriptionText)
+          .map((f) => `[Handwritten Script: ${f.filename}]\n${f.transcriptionText}`)
+          .join('\n\n');
+        const graded = await gradeQuestionWithRubric(env, {
+          provider: exam.aiProviderPreference,
+          question: q,
+          studentAnswer: [typedAns, fileTranscripts].filter(Boolean).join('\n\n'),
+          sources,
+          customRubricText: exam.customRubricText,
+          markingMode: exam.markingMode,
+          aiConfig,
+        });
+        return { ...graded, attemptId };
+      })
+    );
+    const totalAwarded = results.reduce((sum, r) => sum + r.awardedMarks, 0);
+    const totalMax = exam.questions.reduce((sum, q) => sum + q.marks, 0);
 
     const percentage = totalMax > 0 ? Math.round((totalAwarded / totalMax) * 1000) / 10 : 0;
     const gradeLabel =
@@ -826,6 +776,8 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
       results,
     });
 
+    if (updatedAttempt) await recordMarkedExam(env.DB ?? null, userId, exam, updatedAttempt);
+
     await notifyUser(
       repo,
       env,
@@ -844,6 +796,9 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
 
     return updatedAttempt;
   }
+
+  const gradeWithinAllowance = (env: AppEnv, repo: FireCounselRepository, attemptId: string, auth: { userId: string; role: string }) =>
+    withAiAllowance(env.DB ?? null, auth.userId, auth.role === 'admin', 'extract', env, () => executeGradingPipeline(env, repo, attemptId, auth.userId));
 
   app.post('/api/exam-attempts/:attemptId/submit', async (c) => {
     const auth = await requireAuth(c);
@@ -875,7 +830,7 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
     }
 
     try {
-      const graded = await executeGradingPipeline(env, repo, attemptId, auth.userId);
+      const graded = await gradeWithinAllowance(env, repo, attemptId, auth);
       return c.json({ attempt: graded });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : 'Grading service error';
@@ -895,13 +850,145 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
   app.post('/api/exam-attempts/:attemptId/regrade', async (c) => {
     const auth = await requireAuth(c);
     if (!auth) return c.json({ error: 'Authentication required' }, 401);
+    if (!checkRateLimit(`regrade:${auth.userId}`, 4, 60_000)) return c.json({ error: 'Please wait a minute before marking again.' }, 429);
     const env = getEnv(c);
     const repo = getRepo(c);
+    const attempt = await repo.getAttemptById(c.req.param('attemptId'), auth.userId);
+    if (!attempt) return c.json({ error: 'Attempt not found' }, 404);
+    if (!attempt.submittedAt) return c.json({ error: 'Submit this examination before it can be marked.' }, 409);
     try {
-      const graded = await executeGradingPipeline(env, repo, c.req.param('attemptId'), auth.userId);
-      return c.json({ attempt: graded });
+      return c.json({ attempt: await gradeWithinAllowance(env, repo, attempt.id, auth) });
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : 'Regrade failed' }, 502);
+      return aiFailure(c, err, 'Marking did not finish. Your script is saved. Try again.');
+    }
+  });
+
+  // ---- STUDY COACH: Fire Counsel's memory, mastery, reviews, planner and tutor ----
+  const requireStudent = async (c: any) => {
+    const auth = await requireAuth(c);
+    if (!auth) throw new SignInError(401, 'Authentication required');
+    return auth;
+  };
+  /** Study data lives only in the shared database, so it needs one. */
+  const studentDatabase = async (c: any) => {
+    const auth = await requireStudent(c);
+    const db = getEnv(c).DB;
+    if (!db) throw new SignInError(503, 'This needs the Fire Counsel database, which is not connected on this server.');
+    return { auth, db };
+  };
+  const readBody = async <T,>(c: any, schema: z.ZodType<T>, message: string): Promise<T> => {
+    const parsed = schema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) throw new SignInError(400, message);
+    return parsed.data;
+  };
+  const uuidParam = (c: any) => {
+    const id = z.uuid().safeParse(c.req.param('id'));
+    if (!id.success) throw new SignInError(404, 'Not found');
+    return id.data;
+  };
+  const DateOnly = z.iso.date().nullable();
+  const CardSchema = z.object({ front: z.string().trim().min(2).max(300), back: z.string().trim().min(1).max(8000) });
+
+  app.get('/api/study', async (c) => {
+    const auth = await requireStudent(c);
+    const env = getEnv(c);
+    return c.json(await studyOverview(env.DB ?? null, auth.userId, auth.role === 'admin', env));
+  });
+
+  app.put('/api/study/memory/:key', async (c) => {
+    const { auth, db } = await studentDatabase(c);
+    const { value } = await readBody(c, z.object({ value: z.string().trim().min(1).max(200) }), 'Write something short to remember.');
+    if (!(await rememberFact(db, auth.userId, c.req.param('key'), value))) {
+      return c.json({ error: 'That could not be saved. Write a plain fact about yourself or your studies.' }, 400);
+    }
+    return c.json({ ok: true });
+  });
+
+  app.delete('/api/study/memory/:key', async (c) => {
+    const { auth, db } = await studentDatabase(c);
+    await forgetFact(db, auth.userId, c.req.param('key'));
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/study/cards', async (c) => {
+    const { auth, db } = await studentDatabase(c);
+    const { front, back } = await readBody(c, CardSchema, 'Write both sides of the card.');
+    await addCard(db, auth.userId, front, back);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/study/reviews/:id', async (c) => {
+    const { auth, db } = await studentDatabase(c);
+    const { rating } = await readBody(c, z.object({ rating: z.enum(['again', 'hard', 'good', 'easy']) }), 'Choose how well you remembered it.');
+    if (!(await rateReview(db, auth.userId, uuidParam(c), rating))) return c.json({ error: 'Card not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/study/recommendations/:id', async (c) => {
+    const { auth, db } = await studentDatabase(c);
+    const { status } = await readBody(c, z.object({ status: z.enum(['done', 'dismissed']) }), 'Choose done or dismissed.');
+    await setRecommendation(db, auth.userId, uuidParam(c), status);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/study/tasks', async (c) => {
+    const { auth, db } = await studentDatabase(c);
+    const { title, dueOn } = await readBody(c, z.object({ title: z.string().trim().min(1).max(300), dueOn: DateOnly }), 'Write the task and, if you want, a date.');
+    await addTask(db, auth.userId, generateId('task'), title, dueOn);
+    return c.json({ ok: true });
+  });
+
+  app.patch('/api/study/tasks/:id', async (c) => {
+    const { auth, db } = await studentDatabase(c);
+    const { done } = await readBody(c, z.object({ done: z.boolean() }), 'Invalid task update.');
+    if (!(await setTaskDone(db, auth.userId, c.req.param('id'), done))) return c.json({ error: 'Task not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.delete('/api/study/tasks/:id', async (c) => {
+    const { auth, db } = await studentDatabase(c);
+    if (!(await removeTask(db, auth.userId, c.req.param('id')))) return c.json({ error: 'Task not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  // Flashcards and plans that the old workspace kept only in the browser.
+  app.post('/api/study/import', async (c) => {
+    const { auth, db } = await studentDatabase(c);
+    if (!checkRateLimit(`import:${auth.userId}`, 60, 60_000)) return c.json({ error: 'Please wait a minute and try again.' }, 429);
+    const items = await readBody(c, z.object({
+      cards: z.array(CardSchema).max(50),
+      tasks: z.array(z.object({ id: z.string().min(1).max(100), title: z.string().trim().min(1).max(300), dueOn: DateOnly, done: z.boolean() })).max(200),
+    }), 'These items could not be read.');
+    for (const card of items.cards) await addCard(db, auth.userId, card.front, card.back);
+    // The old id is kept, so moving the same plan twice adds it once.
+    for (const task of items.tasks) await addTask(db, auth.userId, `old-${auth.userId}-${task.id}`, task.title, task.dueOn, task.done);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/study/tutor', async (c) => {
+    const auth = await requireStudent(c);
+    if (!checkRateLimit(`tutor:${auth.userId}`, 10, 60_000)) return c.json({ error: 'Please wait a minute before asking again.' }, 429);
+    const env = getEnv(c);
+    const repo = getRepo(c);
+    const body = await readBody(c, z.object({
+      question: z.string().trim().min(2).max(3000),
+      sourceId: z.string().max(200).nullable(),
+      history: z.array(z.object({ role: z.enum(['student', 'tutor']), text: z.string().max(12_000) })).max(8),
+    }), 'Write your question, up to 3,000 characters.');
+    const sources = body.sourceId ? await repo.getSourcesForAi(auth.userId, [body.sourceId], body.question) : [];
+    if (body.sourceId && !sources.length) return c.json({ error: 'That library item is no longer available to you.' }, 404);
+    try {
+      const reply = await withAiAllowance(env.DB ?? null, auth.userId, auth.role === 'admin', 'chat', env, async () => {
+        const [aiConfig, studentBackground] = await Promise.all([
+          repo.getPublishedAiSetup(),
+          studentBrief(env.DB ?? null, auth.userId, '', body.question),
+        ]);
+        return runStudyTutor(env, { ...body, sources, studentBackground, aiConfig });
+      });
+      const remembered = await rememberFromMessage(env.DB ?? null, auth.userId, body.question);
+      return c.json({ reply, remembered });
+    } catch (err) {
+      return aiFailure(c, err, 'The tutor could not answer. Try again.');
     }
   });
 
@@ -922,7 +1009,7 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
       description: z.string().max(800).default(''),
       subjectId: z.string().optional(),
       topics: z.array(z.string()).default([]),
-      institution: z.string().max(120).default('University of Nigeria, Nsukka'),
+      institution: z.string().max(120).default(''),
       academicLevel: z.string().max(40).default('200 Level'),
       privacy: z.enum(['private', 'discoverable']).default('private'),
       joinPolicy: z.enum(['invitation_only', 'request', 'open']).default('invitation_only'),
@@ -1125,7 +1212,7 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
       const env = getEnv(c);
       for (const m of detail.members) {
         if (m.userId !== auth.userId && !m.muted) {
-          void notifyUser(
+          await notifyUser(
             repo,
             env,
             {
@@ -1152,6 +1239,7 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
     if (!auth) return c.json({ error: 'Authentication required' }, 401);
     const repo = getRepo(c);
     const env = getEnv(c);
+    if (!checkRateLimit(`groupai:${auth.userId}`, 10, 60_000)) return c.json({ error: 'Please wait a minute before asking again.' }, 429);
     const groupId = c.req.param('groupId');
     const detail = await repo.getGroupDetail(groupId, auth.userId);
     if (!detail) return c.json({ error: 'Group membership required' }, 403);
@@ -1173,13 +1261,13 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
 
     try {
       const aiConfig = await repo.getPublishedAiSetup();
-      const { reply } = await runGroupScopedAiAssistant(env, {
+      const { reply } = await withAiAllowance(env.DB ?? null, auth.userId, auth.role === 'admin', 'chat', env, () => runGroupScopedAiAssistant(env, {
         action: parsed.data.action,
         prompt: parsed.data.prompt,
         sharedMaterials: sharedSources,
         recentMessages: detail.messages.slice(-12).map((m) => `${m.senderName}: ${m.body}`),
         aiConfig,
-      });
+      }));
 
       const aiMsg = await repo.addGroupMessage({
         groupId,
@@ -1348,7 +1436,7 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
       const env = getEnv(c);
       for (const m of detail.members) {
         if (m.userId !== auth.userId && !m.muted) {
-          void notifyUser(
+          await notifyUser(
             repo,
             env,
             {
@@ -1568,83 +1656,6 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
   });
 
   // ---- ADMIN STUDIO (ISOLATED GOVERNANCE & CMS) ----
-  app.get('/api/admin/auth/status', async (c) => {
-    const env = getEnv(c);
-    const hasAdmin = await getRepo(c).hasAdminAccount();
-    return c.json({
-      hasAdmin,
-      requiresSetupKey: Boolean(env.ADMIN_SETUP_KEY && env.ADMIN_SETUP_KEY.trim()),
-    });
-  });
-
-  app.post('/api/admin/auth/setup', async (c) => {
-    const env = getEnv(c);
-    const repo = getRepo(c);
-    if (await repo.hasAdminAccount()) {
-      return c.json({ error: 'An administrator account already exists. Sign in with your admin credentials.' }, 409);
-    }
-    const body = await c.req.json<Record<string, any> | null>().catch(() => null);
-    const schema = z.object({
-      email: z.string().email(),
-      username: z.string().min(3).max(32).regex(/^[a-zA-Z0-9_.-]+$/),
-      fullName: z.string().min(2).max(100),
-      password: z.string().min(10).max(128),
-      setupKey: z.string().optional(),
-    });
-    const parsed = schema.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ error: 'Provide a valid email, username, full name, and password (minimum 10 characters).' }, 400);
-    }
-    if (env.ADMIN_SETUP_KEY && env.ADMIN_SETUP_KEY.trim()) {
-      if (parsed.data.setupKey?.trim() !== env.ADMIN_SETUP_KEY.trim()) {
-        return c.json({ error: 'Invalid Admin Setup Key' }, 403);
-      }
-    }
-
-    const existing = await repo.findUserByEmailOrUsername(parsed.data.email);
-    if (existing) {
-      return c.json({ error: 'This email is already registered' }, 409);
-    }
-
-    const passwordHash = await hashPassword(parsed.data.password);
-    const admin = await repo.createInitialAdmin({
-      email: parsed.data.email,
-      username: parsed.data.username,
-      fullName: sanitizeUntrustedText(parsed.data.fullName, 100),
-      passwordHash,
-    });
-    await repo.logAudit(admin.id, 'admin.account_initialized', 'user', admin.id);
-
-    const token = await signSessionToken(
-      { userId: admin.id, role: 'admin', exp: Date.now() + 3 * 86400_000 },
-      getSigningSecret(env.SESSION_SECRET)
-    );
-    return c.json({ token, user: admin }, 201);
-  });
-
-  app.post('/api/admin/auth/login', async (c) => {
-    const env = getEnv(c);
-    const repo = getRepo(c);
-    const body = await c.req.json<Record<string, any> | null>().catch(() => null);
-    const schema = z.object({ identifier: z.string().min(2), password: z.string().min(4) });
-    const parsed = schema.safeParse(body);
-    if (!parsed.success) return c.json({ error: 'Invalid credentials format' }, 400);
-
-    const user = await repo.findUserByEmailOrUsername(parsed.data.identifier);
-    if (!user || user.role !== 'admin') {
-      return c.json({ error: 'Invalid administrator credentials' }, 401);
-    }
-    const ok = await verifyPassword(parsed.data.password, user.passwordHash);
-    if (!ok) return c.json({ error: 'Invalid administrator credentials' }, 401);
-
-    const token = await signSessionToken(
-      { userId: user.id, role: 'admin', exp: Date.now() + 3 * 86400_000 },
-      getSigningSecret(env.SESSION_SECRET)
-    );
-    const { passwordHash: _, ...profile } = user;
-    return c.json({ token, user: profile });
-  });
-
   app.get('/api/admin/config', async (c) => {
     const admin = await requireAdmin(c);
     if (!admin) return c.json({ error: 'Administrator privileges required' }, 403);
@@ -1869,7 +1880,8 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
       fullName: typeof body.fullName === 'string' ? sanitizeUntrustedText(body.fullName, 100) : undefined,
       institution: typeof body.institution === 'string' ? sanitizeUntrustedText(body.institution, 120) : undefined,
       academicLevel: typeof body.academicLevel === 'string' ? sanitizeUntrustedText(body.academicLevel, 40) : undefined,
-      role: body.role,
+      // Administrators are named in Firebase (`admin: true`), never here.
+      role: body.role === 'student' || body.role === 'lecturer' ? body.role : undefined,
     });
     if (!updated) return c.json({ error: 'User not found' }, 404);
     await getRepo(c).logAudit(admin.userId, 'admin.user_updated', 'user', updated.id, { role: updated.role });

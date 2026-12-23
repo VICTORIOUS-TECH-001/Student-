@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Lock, ShieldCheck, BookOpen } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
+import { FIRE_COUNSEL_URL } from '../lib/fireCounselSite.ts';
 import { useWorkspaceConfig } from '../lib/workspaceConfig.tsx';
 import type { SystemHealthStatus, UserProfile } from '../shared/types.ts';
 
@@ -8,12 +9,12 @@ interface SettingsPageProps {
   user: UserProfile;
   health: SystemHealthStatus | null;
   onUserUpdated: (user: UserProfile) => void;
+  onSignOut: () => void;
 }
 
-export const SettingsPage: React.FC<SettingsPageProps> = ({ user, health: _health, onUserUpdated }) => {
+export const SettingsPage: React.FC<SettingsPageProps> = ({ user, health: _health, onUserUpdated, onSignOut }) => {
   const { copy, workspace } = useWorkspaceConfig();
   const [fullName, setFullName] = useState(user.fullName);
-  const [institution, setInstitution] = useState(user.institution);
   const [academicLevel, setAcademicLevel] = useState(user.academicLevel);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -25,7 +26,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, health: _healt
     try {
       const res = await apiFetch<{ user: UserProfile }>('/api/auth/me', {
         method: 'PATCH',
-        body: JSON.stringify({ fullName, institution, academicLevel }),
+        body: JSON.stringify({ fullName, academicLevel: academicLevel || undefined }),
       });
       onUserUpdated(res.user);
       setSavedMsg('Profile updated.');
@@ -64,25 +65,25 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, health: _healt
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">Institution</label>
-            <input
-              type="text"
-              required
-              value={institution}
-              onChange={(e) => setInstitution(e.target.value)}
-              className="w-full rounded-xl border border-neutral-200 dark:border-white/10 bg-neutral-50 dark:bg-[#0B0C10] px-3.5 py-2 text-sm text-neutral-900 dark:text-white"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">Academic Level</label>
-            <input
-              type="text"
-              required
+            <label htmlFor="academic-level" className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">Academic Level</label>
+            <select
+              id="academic-level"
               value={academicLevel}
               onChange={(e) => setAcademicLevel(e.target.value)}
               className="w-full rounded-xl border border-neutral-200 dark:border-white/10 bg-neutral-50 dark:bg-[#0B0C10] px-3.5 py-2 text-sm text-neutral-900 dark:text-white"
-            />
+            >
+              {!academicLevel && <option value="">Choose your level</option>}
+              {['100 Level', '200 Level', '300 Level', '400 Level', '500 Level', '600 Level', 'Other'].map((level) => (
+                <option key={level}>{level}</option>
+              ))}
+            </select>
           </div>
+          <p className="text-sm text-neutral-700 dark:text-neutral-300">
+            Institution: {user.institution || 'not set'}. Institution, registration details and photo are changed in{' '}
+            <a href={`${FIRE_COUNSEL_URL}/study.html#profile`} className="font-medium text-[#C2410C] dark:text-[#FB923C] underline">your Fire Counsel account</a>.
+            Files from the old workspace are in{' '}
+            <a href={`${FIRE_COUNSEL_URL}/moved.html?show`} className="font-medium text-[#C2410C] dark:text-[#FB923C] underline">the browser you used for it</a>.
+          </p>
           <div className="text-xs text-neutral-500">
             Account Email: <span className="font-mono-tabular">{user.email}</span> · Username: @{user.username}
           </div>
@@ -93,6 +94,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, health: _healt
             className="rounded-xl bg-[#EA580C] hover:bg-[#F97316] px-5 py-2.5 text-xs font-semibold text-white"
           >
             {saving ? 'Saving...' : 'Save Changes'}
+          </button>
+          <button type="button" onClick={onSignOut} className="ml-3 rounded-xl border border-neutral-300 dark:border-white/15 px-5 py-2.5 text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+            Sign out
           </button>
         </form>
 

@@ -17,6 +17,7 @@ import {
   ChevronRight,
   ChevronDown,
   User,
+  Brain,
 } from 'lucide-react';
 import { FireCounselLogo } from './FireCounselLogo.tsx';
 import { useWorkspaceConfig } from '../lib/workspaceConfig.tsx';
@@ -32,7 +33,7 @@ interface WorkspaceShellProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onSearchSubmit: () => void;
-  onOpenAccountModal: () => void;
+  onSignOut: () => void;
   children: React.ReactNode;
 }
 
@@ -46,7 +47,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   searchQuery,
   onSearchChange,
   onSearchSubmit,
-  onOpenAccountModal,
+  onSignOut,
   children,
 }) => {
   const { copy } = useWorkspaceConfig();
@@ -55,6 +56,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   const navItems: Array<{ id: WorkspaceTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'overview', label: copy.navOverview, icon: Home },
     { id: 'library', label: copy.navLibrary, icon: BookOpen },
+    { id: 'coach', label: 'Study Coach', icon: Brain },
     { id: 'exams', label: copy.navExams, icon: Scale },
     { id: 'schedule', label: copy.navSchedule, icon: Calendar },
     { id: 'results', label: copy.navResults, icon: BarChart3 },
@@ -134,7 +136,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                   {user.fullName}
                 </div>
                 <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                  {user.academicLevel} · {user.institution.includes('Nigeria') ? 'UNN' : user.institution}
+                  {[user.academicLevel, user.institution].filter(Boolean).join(' · ')}
                 </div>
               </div>
             </div>
@@ -208,10 +210,10 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             <div className="p-3 border-t border-neutral-200 dark:border-white/[0.08]">
               <button
                 type="button"
-                onClick={() => { setDrawerOpen(false); onOpenAccountModal(); }}
+                onClick={onSignOut}
                 className="w-full flex items-center justify-between rounded-xl border border-neutral-200 dark:border-white/10 px-3.5 py-2.5 text-xs font-medium text-neutral-800 dark:text-neutral-200"
               >
-                <span>Switch / Sign In Account</span>
+                <span>Sign out</span>
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
@@ -284,9 +286,9 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
 
             <button
               type="button"
-              onClick={onOpenAccountModal}
+              onClick={() => handleNav('settings')}
               className="flex items-center gap-2 rounded-xl border border-neutral-200 dark:border-white/10 bg-neutral-50 dark:bg-[#15161B] pl-1.5 pr-2.5 py-1 hover:border-[#F97316]/50 transition-colors"
-              title="Switch student account or sign in"
+              aria-label="Your profile"
             >
               <span className="w-7 h-7 rounded-lg bg-[#9A5B25] text-white text-xs font-bold flex items-center justify-center">
                 {user.fullName.slice(0, 1).toUpperCase()}
@@ -310,7 +312,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             { id: 'overview' as WorkspaceTab, label: 'Home', icon: Home },
             { id: 'library' as WorkspaceTab, label: 'Library', icon: BookOpen },
             { id: 'exams' as WorkspaceTab, label: 'Exams', icon: Scale },
-            { id: 'groups' as WorkspaceTab, label: 'Groups', icon: Users },
+            { id: 'coach' as WorkspaceTab, label: 'Coach', icon: Brain },
             { id: 'settings' as WorkspaceTab, label: 'Profile', icon: User },
           ].map((tab) => {
             const Icon = tab.icon;

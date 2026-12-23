@@ -87,11 +87,12 @@ export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettingsConfig = {
 
 export const DEFAULT_WORKSPACE_AI_SETUP: WorkspaceAiSetup = {
   defaultProvider: 'auto',
-  fallbackOrder: ['gemini', 'cloudflare', 'openai'],
+  fallbackOrder: ['firecounsel', 'gemini', 'cloudflare', 'openai'],
   enabledProviders: {
-    gemini: true,
-    openai: true,
-    cloudflare: true,
+    firecounsel: true,
+    gemini: false,
+    openai: false,
+    cloudflare: false,
   },
   models: {
     gemini: 'gemini-4-hydrogen',

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiFetch, closeSession, getAuthToken, openSession } from './lib/api.ts';
 import { finishRedirectSignIn, silentGoogleSignIn } from './lib/firebase.ts';
+import { describeSignInSetup } from './lib/setupMessage.ts';
 import {
   browserAttemptStore,
   markSilentSignInAttempt,
@@ -177,10 +178,12 @@ function StudentWorkspaceApp() {
           return;
         }
 
-        if (bootHealth.signIn && !bootHealth.signIn.ready) {
+        const setupProblem = describeSignInSetup(bootHealth);
+        if (setupProblem) {
           // Never send a student through Google when the server cannot open a
-          // session afterwards.
-          setBootError('Your workspace cannot open a session right now. Tell the Fire Counsel administrator, then try again.');
+          // session afterwards. The sentence names the missing setting so the
+          // owner does not have to guess.
+          setBootError(setupProblem);
           return;
         }
         if (bootHealth.databaseMode !== 'neon_postgres') return;

@@ -11,6 +11,7 @@ import {
   resolveNodeEnv,
   signInReadiness,
 } from '../src/server/env.ts';
+import { describeSignInSetup } from '../src/lib/setupMessage.ts';
 import {
   SILENT_SIGN_IN_FLAG,
   clearSilentSignInAttempt,
@@ -141,4 +142,40 @@ test('a blocked or missing storage skips the silent attempt instead of looping',
   // Marking must not throw either: the sign-in page simply stays.
   assert.doesNotThrow(() => markSilentSignInAttempt(throwing));
   assert.doesNotThrow(() => clearSilentSignInAttempt(throwing));
+});
+
+test('the sign-in page names the setting the server is missing', () => {
+  // Ready: nothing to say.
+  assert.equal(
+    describeSignInSetup({ signIn: { databaseConnected: true, sessionSecretConfigured: true, ready: true, missing: [] } }),
+    null
+  );
+
+  // The live deployment's case: database fine, secret missing.
+  const secretMissing = describeSignInSetup({
+    signIn: { databaseConnected: true, sessionSecretConfigured: false, ready: false, missing: ['SESSION_SECRET'] },
+  });
+  assert.match(String(secretMissing), /SESSION_SECRET/);
+  assert.match(String(secretMissing), /sign-in secret/);
+  assert.doesNotMatch(String(secretMissing), /DATABASE_URL/);
+
+  // Older builds report the booleans but no list.
+  const noList = describeSignInSetup({
+    signIn: { databaseConnected: false, sessionSecretConfigured: false, ready: false } as never,
+  });
+  assert.match(String(noList), /DATABASE_URL/);
+  assert.match(String(noList), /SESSION_SECRET/);
+
+  // A local server on sample data is meant to have no database.
+  assert.equal(
+    describeSignInSetup({
+      sampleSignIn: true,
+      signIn: { databaseConnected: false, sessionSecretConfigured: false, ready: false, missing: ['DATABASE_URL'] },
+    }),
+    null
+  );
+
+  // A build from before any of this reports nothing: say nothing.
+  assert.equal(describeSignInSetup({}), null);
+  assert.equal(describeSignInSetup(null), null);
 });

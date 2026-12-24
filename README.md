@@ -31,8 +31,10 @@ npm run preflight -- --uid=<firebase uid> # one real student, by the UID Fire Co
 npm run verify:deployed                   # the live Worker: /api/health, no secrets shown
 ```
 
-`/api/health` reports the same thing at runtime: `databaseMode`, `signIn.ready`
-and `firebaseProjectId`. A workspace that can read Neon says
+`/api/health` reports the same thing at runtime: `databaseMode`, `signIn.ready`,
+`signIn.missing` (the variable names still to be set, never values) and
+`firebaseProjectId`. The sign-in page repeats `signIn.missing` in plain words, so
+an unfinished deployment tells the owner what to add instead of only refusing. A workspace that can read Neon says
 `databaseMode: "neon_postgres"`. A `"preview_local"` there means `DATABASE_URL`
 never reached the Worker, which is why students would keep meeting the sign-in
 wall.

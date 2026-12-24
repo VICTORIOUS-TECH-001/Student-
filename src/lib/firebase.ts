@@ -12,6 +12,7 @@ import {
   signOut as firebaseSignOut,
   type MultiFactorResolver,
 } from 'firebase/auth';
+import { describeSignInError, signInErrorCode } from './signInErrors.ts';
 
 // Public web settings of Fire Counsel's Firebase project. They name the project
 // and grant no access by themselves.
@@ -26,20 +27,9 @@ const auth = getAuth(
 
 let pendingCode: MultiFactorResolver | null = null;
 
-const MESSAGES: Record<string, string> = {
-  'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups for this site, then try again.',
-  'auth/popup-closed-by-user': 'The Google window was closed before you finished. Try again.',
-  'auth/cancelled-popup-request': 'The Google window was closed before you finished. Try again.',
-  'auth/network-request-failed': 'Google could not be reached. Check your connection and try again.',
-  'auth/unauthorized-domain': 'Google sign-in is not switched on for this address yet. Tell the Fire Counsel administrator.',
-  'auth/user-disabled': 'This account is disabled. Contact the Fire Counsel administrator.',
-  'auth/invalid-verification-code': 'That code is not right. Enter the newest code from your authenticator app.',
-};
-
 function readable(error: unknown): Error {
-  const code = String((error as { code?: string })?.code ?? '');
-  console.error('Google sign-in failed:', code || error);
-  return new Error(MESSAGES[code] ?? 'Google sign-in did not finish. Try again.');
+  console.error('Google sign-in failed:', signInErrorCode(error) || error);
+  return new Error(describeSignInError(error));
 }
 
 /** Returns 'code' when the account also needs its authenticator code. */

@@ -3,12 +3,12 @@
 // secret. Reads only /api/health, which carries no secret values.
 //
 //   npm run verify:deployed
-//   npm run verify:deployed -- https://student.firecounselpdf.workers.dev
+//   npm run verify:deployed -- https://student.fire-counsel-student-workspace.workers.dev
 //
 // Exit code 1 means a student opening the workspace right now meets the wall.
 import process from 'node:process';
 
-const DEFAULT_URL = 'https://student.firecounselpdf.workers.dev';
+const DEFAULT_URL = 'https://student.fire-counsel-student-workspace.workers.dev';
 const target = (process.argv[2] || process.env.APP_URL || DEFAULT_URL).replace(/\/+$/, '');
 
 interface Health {

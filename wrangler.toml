@@ -1,4 +1,4 @@
-name = "fire-counsel-student-workspace"
+name = "student"
 main = "worker/index.ts"
 compatibility_date = "2026-09-01"
 compatibility_flags = ["nodejs_compat"]
@@ -24,6 +24,7 @@ AI_TIMEZONE = "Africa/Lagos"
 # - RESEND_API_KEY, EMAIL_FROM and APP_URL   optional, for email notifications
 # - AI_BASE_URL, AI_DEFAULT_MODEL   optional; the Fire Counsel defaults apply if unset
 #
-# The deployed address belongs to a Worker named `student` on the account whose
-# workers.dev subdomain is `firecounselpdf`. `npx wrangler deploy --name student`
-# publishes there; plain `npx wrangler deploy` publishes under the name above.
+# The deployed address is https://student.fire-counsel-student-workspace.workers.dev:
+# Worker `student` on the account whose workers.dev subdomain is
+# `fire-counsel-student-workspace`. The name above matches it, so a plain
+# `npx wrangler deploy` updates that deployment instead of creating a second one.

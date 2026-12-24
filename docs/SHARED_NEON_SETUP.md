@@ -52,34 +52,37 @@ For local work, put the same values in `.env` (git-ignored) and check them with:
 npm run preflight
 ```
 
-## 3. Point the Worker at the right host
+## 3. The Worker and its address
 
-`wrangler.toml` currently names the Worker `fire-counsel-student-workspace`, so
-`npx wrangler deploy` publishes `fire-counsel-student-workspace.<account>.workers.dev`.
-The address students are sent to is `student.firecounselpdf.workers.dev`, which
-belongs to a Worker named `student` on the `firecounselpdf` account. Pick one:
+The deployed address is **https://student.fire-counsel-student-workspace.workers.dev**:
+a Worker named `student` on the account whose workers.dev subdomain is
+`fire-counsel-student-workspace`. `wrangler.toml` uses `name = "student"` to
+match, so a plain `npx wrangler deploy` updates that deployment instead of
+creating a second Worker with a different name.
 
-```bash
-# Keep the address students already have (replaces whatever is deployed there):
-npx wrangler deploy --name student
-
-# Or keep this Worker's own name and give students the new address instead:
-npx wrangler deploy
-# then set STUDENT_WORKSPACE_URL in Fire-counsel-/student-workspace.js to it.
-```
-
-Either way the deployment must be built **from this repository** (`npx vite
-build` + `worker/index.ts`). `study.html`, `student.html`, `student-profile.mjs`
-and `auth-gate.mjs` live in the *Fire-counsel-* repository, not here; a Worker
+The deployment must be built **from this repository** (`npx vite build` +
+`worker/index.ts`). `study.html`, `student.html`, `student-profile.mjs` and
+`auth-gate.mjs` live in the *Fire-counsel-* repository, not here; a Worker
 serving those files is a different build with different settings, and the
 instructions on this page do not apply to it.
 
-## 4. Allow the address in Firebase
+## 4. Allow the address in Firebase (required, separate from the secrets)
 
-Firebase Console → Authentication → Settings → Authorized domains → add the
-Worker's hostname. Without it Google sign-in fails with
-`auth/unauthorized-domain`, which the sign-in page shows as "Google sign-in is
-not switched on for this address yet".
+Firebase checks the hostname of the page before it opens any Google window, so a
+correct `DATABASE_URL` and `SESSION_SECRET` still leave students on a sign-in page
+that says **"Google sign-in is not switched on for this address yet"**. That
+sentence is `auth/unauthorized-domain`, and it is fixed here, not in Neon:
+
+1. Firebase Console → project **fire-counsel** → **Authentication**.
+2. **Settings** tab → **Authorized domains** → **Add domain**.
+3. Enter the hostname exactly, with no scheme and no path:
+   `student.fire-counsel-student-workspace.workers.dev`
+4. Save, wait a minute, then reload the workspace. A hard refresh helps: the
+   first visit in a tab remembers its one silent attempt per tab.
+
+No wildcard is needed or accepted, and `workers.dev` itself must not be entered:
+the entry is this one host. Both the silent sign-in and the "Continue with
+Google" button fail with the same message until the domain is listed.
 
 ## 5. Run `db/schema.sql` once
 
@@ -116,17 +119,23 @@ npm run verify:deployed -- https://<worker-host>
 If the wall still appears, `/api/health`, `npm run verify:deployed` and
 `npm run preflight` name the cause:
 
-- The sign-in page says **"Sign-in is not set up on this server yet"** →
-  `SESSION_SECRET` is missing or shorter than 32 characters. The database check
-  runs first in `POST /api/auth/firebase`, so this message means `DATABASE_URL`
-  is already fine and only the secret is missing:
+- The sign-in page says **"This workspace is not finished being set up:
+  SESSION_SECRET (the sign-in secret) is missing on the server"** → exactly
+  what it says; the same list is in `/api/health` under `signIn.missing`:
   `npx wrangler secret put SESSION_SECRET`.
+- The sign-in page says **"Sign-in is not set up on this server yet"** → an
+  older build; the database check runs first in `POST /api/auth/firebase`, so
+  that message meant `DATABASE_URL` was already fine and only the secret was
+  missing. Deploy the current `main` to get the message that names it.
 - `databaseMode: "preview_local"` / `signIn.databaseConnected: false` →
   `DATABASE_URL` is missing or was not set as a Worker secret.
 - `signIn.sessionSecretConfigured: false` → `SESSION_SECRET` is missing or
   shorter than 32 characters.
 - `firebaseProjectId` not `fire-counsel` → the Worker was built from another
   repository or an older commit.
-- Everything green but the gate still shows → the hostname is not in Firebase's
-  authorized domains, or the browser blocks session storage, in which case the
-  workspace deliberately stays on the manual "Continue with Google" button.
+- The page says **"Google sign-in is not switched on for this address yet"** →
+  `auth/unauthorized-domain`: step 4 above. Secrets are already fine; this is
+  Firebase's own hostname check.
+- `/api/health` is fully green but nothing signs in → the browser blocks session
+  storage, so the workspace deliberately stays on the manual "Continue with
+  Google" button rather than risking a redirect loop.

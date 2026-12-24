@@ -13,7 +13,9 @@ import {
   Bell,
   Trophy,
   Zap,
+  Flame,
 } from 'lucide-react';
+import { FireCounselLogo } from './FireCounselLogo.tsx';
 import { useWorkspaceConfig } from '../lib/workspaceConfig.tsx';
 import type {
   ExamAttempt,
@@ -169,6 +171,37 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               <ArrowRight className="w-4 h-4 text-neutral-400 group-hover:text-[#F97316] shrink-0 transition-transform group-hover:translate-x-0.5" />
             </button>
           </div>
+        </div>
+      </section>
+
+      {/* Fire Counsel Social — direct entry from the student home page */}
+      <section className="relative overflow-hidden rounded-2xl border border-[#EA580C]/40 bg-[#0B0B0D] text-white">
+        <img
+          src="/src/assets/images/fire-counsel-justice-bg.png"
+          alt=""
+          aria-hidden
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover object-[78%_center] opacity-90 pointer-events-none"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-black/92 via-black/72 to-black/15 pointer-events-none" aria-hidden />
+        <div className="relative p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6">
+          <FireCounselLogo className="w-14 h-14 shrink-0 drop-shadow-[0_2px_10px_rgba(234,88,12,0.45)]" />
+          <div className="flex-1 min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#FB923C]">Fire Counsel Social</p>
+            <h2 className="font-display text-xl sm:text-2xl font-semibold mt-1">Your student community, in Fire Counsel orange</h2>
+            <p className="text-sm text-white/75 mt-1 leading-relaxed max-w-xl">
+              Short-video lessons, student profiles, long-form articles, groups and messages — with Fire Counsel AI beside you as you write.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('social')}
+            className="inline-flex items-center justify-center gap-2 shrink-0 rounded-xl bg-[#EA580C] hover:bg-[#C2410C] px-5 py-3 text-sm font-bold text-white transition-colors"
+          >
+            <Flame className="w-4 h-4" />
+            Open Social
+            <ArrowRight className="w-4 h-4" />
+          </button>
         </div>
       </section>
 

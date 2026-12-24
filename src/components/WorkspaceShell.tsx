@@ -265,6 +265,21 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
+              onClick={() => handleNav('social')}
+              aria-current={activeTab === 'social' ? 'page' : undefined}
+              className={`flex items-center gap-1.5 min-h-[40px] rounded-xl px-3 text-sm font-bold text-white transition-colors ${
+                activeTab === 'social'
+                  ? 'bg-[#9A3412] ring-2 ring-[#FDBA74]/70'
+                  : 'bg-[#EA580C] hover:bg-[#C2410C]'
+              }`}
+            >
+              <Flame className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Fire Counsel Social</span>
+              <span className="sm:hidden">Social</span>
+            </button>
+
+            <button
+              type="button"
               onClick={onToggleDark}
               className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-neutral-200 dark:border-white/10 bg-neutral-50 dark:bg-[#15161B] text-neutral-700 dark:text-neutral-200 hover:border-[#F97316]/50 transition-colors"
               aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}

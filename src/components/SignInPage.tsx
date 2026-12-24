@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Flame } from 'lucide-react';
 import { FireCounselLogo } from './FireCounselLogo.tsx';
 import { openSampleSession, openSession } from '../lib/api.ts';
 import { confirmAuthenticatorCode, signInWithGoogle } from '../lib/firebase.ts';
@@ -90,6 +91,16 @@ export const SignInPage: React.FC<SignInPageProps> = ({ title, intro, sampleAvai
             Open with sample data
           </button>
         )}
+        <a
+          href="/?tab=social"
+          className="flex items-center justify-center gap-2 w-full rounded-xl border-2 border-[#EA580C] px-4 py-3 text-sm font-bold text-[#C2410C] dark:text-[#FB923C] hover:bg-[#EA580C] hover:text-white transition-colors"
+        >
+          <Flame className="w-4 h-4 shrink-0" />
+          Open Fire Counsel Social
+        </a>
+        <p className="-mt-3 text-center text-xs text-neutral-500 dark:text-neutral-400">
+          Sign in first — you will land straight in Social.
+        </p>
       </div>
     </main>
   );

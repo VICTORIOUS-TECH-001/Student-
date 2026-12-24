@@ -22,6 +22,7 @@ import {
   type AIRouterEnv,
 } from './aiRouter.ts';
 import { notifyUser, type NotificationEnv } from './notifications.ts';
+import { registerSocialRoutes } from './socialRoutes.ts';
 import {
   generateId,
   getSigningSecret,
@@ -48,6 +49,11 @@ export interface AppEnv extends AIRouterEnv, NotificationEnv {
   VICTORIOUS_API_KEY?: string;
   /** Opened by server.ts or worker/index.ts from DATABASE_URL. */
   DB?: DatabaseDriver | null;
+  /** NEW, separate Neon database for Fire Counsel Social (owner correction:
+   *  Social does NOT reuse the shared DATABASE_URL above). */
+  SOCIAL_DATABASE_URL?: string;
+  /** Opened by server.ts or worker/index.ts from SOCIAL_DATABASE_URL. */
+  SOCIAL_DB?: DatabaseDriver | null;
   SESSION_SECRET?: string;
   AI_TIMEZONE?: string;
   APP_URL?: string;
@@ -105,6 +111,14 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
     return { userId: auth.userId, role: 'admin' };
   }
 
+  // ---- FIRE COUNSEL SOCIAL (on its own new Neon database) ----
+  registerSocialRoutes(app, {
+    getEnv,
+    requireAuth,
+    getWorkspaceUser: (c, id) => getRepo(c).findUserById(id),
+    isSampleMode: (env) => sampleSignIn(env),
+  });
+
   /** Limits and entitlement keep their own status; engine problems are a 502. */
   function aiFailure(c: any, err: unknown, fallback: string) {
     const status = Number((err as { status?: number })?.status);
@@ -122,6 +136,13 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
     return c.json({
       ok: true,
       databaseMode: repo.mode,
+      // Fire Counsel Social runs on its OWN new Neon database (SOCIAL_*) — never
+      // the shared DATABASE_URL above. `preview_local` means the seeded
+      // pseudo-world in memory; set SOCIAL_DATABASE_URL to persist for real.
+      social: {
+        mode: env.SOCIAL_DB ? 'neon_new' : 'preview_local',
+        configured: Boolean(env.SOCIAL_DB),
+      },
       // Enough to tell a broken deployment from a signed-out student: both
       // values must be true before Google sign-in can open a workspace.
       signIn: readiness,

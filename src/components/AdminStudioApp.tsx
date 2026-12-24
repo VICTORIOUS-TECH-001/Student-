@@ -531,6 +531,14 @@ export const AdminStudioApp: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/admin.html"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#F97316]/50 bg-[#EA580C]/12 hover:bg-[#EA580C]/22 px-3.5 py-2 text-xs font-semibold text-[#FB923C]"
+            title="Open the separate Fire Counsel Social Admin page (pseudo users, reports, audit)"
+          >
+            <Users className="w-4 h-4" /> Social Admin
+            <span aria-hidden>↗</span>
+          </a>
           <button
             type="button"
             disabled={busyAction}

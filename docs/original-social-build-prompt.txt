@@ -1,0 +1,732 @@
+FIRE COUNSEL SOCIAL
+FREE-FIRST TECHNOLOGY STACK + COMPLETE AI DEVELOPMENT PROMPT
+Prepared: 24 December 2026
+
+============================================================
+PART 1 — THE GOAL
+============================================================
+
+Build a social community inside the EXISTING Fire Counsel application.
+It must not become a separate app with a second account system.
+
+The first release should let Nigerian law students:
+- Create and manage student profiles.
+- Publish text posts and upload images.
+- Like/react, comment, reply, repost and bookmark.
+- Follow other students and send/accept friend requests.
+- Discover students, posts, groups and legal discussions.
+- Create and join university, faculty, department and law-course groups.
+- Receive in-app notifications.
+- Send direct messages and group messages.
+- Share Fire Counsel articles and public links.
+- Report/block users and content.
+- Use the service comfortably on mobile devices and slower connections.
+
+Build in phases. Do not attempt every advanced feature in the first release.
+Keep the platform inexpensive, secure, maintainable and easy to extend.
+
+IMPORTANT COST PRINCIPLE:
+“Free” services have quotas, restrictions, and terms that can change. No provider
+guarantees unlimited free production hosting. Monitor usage, set alerts where
+available, avoid paid services by default, and never enable paid billing or
+upgrade a plan without the owner's explicit approval.
+
+============================================================
+PART 2 — RECOMMENDED FREE-FIRST STACK
+============================================================
+
+A. KEEP THE EXISTING FIRE COUNSEL FOUNDATION
+
+1. Existing React frontend
+   Purpose: Keep the current application and reuse its components, routing,
+   design system and state management where suitable.
+   Do not migrate to another frontend framework merely for this feature.
+
+2. TypeScript
+   Purpose: Safer code and better maintainability.
+   Website: https://www.typescriptlang.org/
+
+3. Tailwind CSS
+   Purpose: Responsive styling using the existing Fire Counsel black/orange
+   visual identity.
+   Website: https://tailwindcss.com/
+
+4. Firebase Authentication
+   Purpose: Keep existing Google sign-in and authenticated user identity.
+   Every social account must use the existing Firebase UID.
+   Website: https://firebase.google.com/docs/auth
+
+5. Existing Neon PostgreSQL database
+   Purpose: Store profiles, posts, comments, reactions, relationships, groups,
+   messages, notifications, reports and moderation records.
+   Website: https://neon.com/
+   Free plan has quotas. Check current limits before deployment:
+   https://neon.com/docs/introduction/plans
+
+6. Existing backend and deployment
+   Purpose: Inspect and reuse the current backend, API routes, environment
+   variables, deployment and database connection.
+   Do not create a duplicate backend or database without a documented reason.
+
+B. FRONTEND LIBRARIES — OPEN SOURCE
+
+- React: https://react.dev/
+- TypeScript: https://www.typescriptlang.org/
+- Tailwind CSS: https://tailwindcss.com/
+- shadcn/ui: https://ui.shadcn.com/
+- Radix UI: https://www.radix-ui.com/
+- Lucide icons: https://lucide.dev/
+- TanStack Query: https://tanstack.com/query
+- React Hook Form: https://react-hook-form.com/
+- Zod: https://zod.dev/
+- Zustand (only if existing state tools are insufficient):
+  https://zustand-demo.pmnd.rs/
+- TipTap editor (start with its open-source core):
+  https://tiptap.dev/
+- Framer Motion (optional; use sparingly):
+  https://motion.dev/
+
+Do not install a library when the existing project already has an adequate
+equivalent. Keep the bundle small for mobile users.
+
+C. BACKEND AND DATABASE TOOLS
+
+- Existing Node.js backend: https://nodejs.org/
+- Existing Express API if already used: https://expressjs.com/
+- PostgreSQL: https://www.postgresql.org/
+- Neon PostgreSQL: https://neon.com/
+- Drizzle ORM (optional; use only if it fits the current codebase):
+  https://orm.drizzle.team/
+- Prisma (alternative ORM, not to be installed alongside Drizzle without need):
+  https://www.prisma.io/
+- Socket.IO (optional real-time messaging on a suitable persistent server):
+  https://socket.io/
+- Native WebSocket (where supported): use the platform's standard WebSocket API.
+
+Use ONE ORM/query approach consistently. Do not add Prisma and Drizzle together.
+If the project already uses parameterized SQL or an ORM successfully, retain it.
+
+D. FILE AND IMAGE STORAGE
+
+Preferred candidate:
+- Cloudflare R2: https://developers.cloudflare.com/r2/
+- R2 pricing/free allowance: https://developers.cloudflare.com/r2/pricing/
+
+The published R2 free allowance includes a monthly storage and operations quota.
+The published standard storage free allowance has included 10 GB-month storage,
+1 million Class A operations and 10 million Class B operations per month;
+internet egress is free. Verify current terms and billing settings before use.
+
+Use R2 for user-uploaded images and permitted attachments, not the SQL database.
+Store only object keys, metadata, ownership, MIME type, size and timestamps in
+PostgreSQL. Use short-lived signed upload/download URLs where appropriate.
+Validate file type and size on the server. Never trust a filename or browser MIME
+type alone.
+
+Alternative for image processing:
+- Sharp: https://sharp.pixelplumbing.com/
+Open-source image processing library. Run it only in an environment with enough
+memory/CPU; do not assume it can run inside every serverless runtime.
+
+Avoid video hosting in version 1. Video storage, transcoding and delivery can
+become expensive. Initially allow only small image uploads and link sharing.
+If video is later approved, evaluate Cloudflare Stream pricing first:
+https://www.cloudflare.com/products/cloudflare-stream/
+
+E. HOSTING AND DEPLOYMENT
+
+- Existing Render service: https://render.com/
+  Render free services are useful for development/testing but have important
+  limits and are not recommended by Render for production. Free web services
+  can spin down when idle and may have cold-start delays.
+  Official information: https://render.com/docs/free
+
+- Cloudflare Pages: https://pages.cloudflare.com/
+  Good candidate for static frontend hosting, subject to current limits.
+
+- Cloudflare Workers: https://workers.cloudflare.com/
+  Useful for lightweight APIs and serverless endpoints. Free plan has request
+  and CPU limits. Check current limits:
+  https://developers.cloudflare.com/workers/platform/pricing/
+
+- GitHub Actions: https://github.com/features/actions
+  Use for automated tests and deployment workflows within applicable usage
+  limits. Do not store secrets in repository files.
+
+Do not move the existing backend to a new host simply because it offers a free
+tier. First test whether the existing service can support the MVP. Avoid
+splitting the application across many providers unnecessarily.
+
+F. SEARCH
+
+First release:
+- PostgreSQL full-text search and indexed queries.
+  https://www.postgresql.org/docs/current/textsearch.html
+
+Optional later:
+- Meilisearch Community Edition, self-hosted:
+  https://www.meilisearch.com/open-source
+  https://github.com/meilisearch/meilisearch
+  Open-source self-hosting is free software, but the computer/server hosting it
+  still has a cost and requires maintenance. Do not add it until database search
+  is insufficient.
+
+G. NOTIFICATIONS
+
+- In-app notifications stored in PostgreSQL.
+- Firebase Cloud Messaging for supported web/mobile push notifications:
+  https://firebase.google.com/docs/cloud-messaging
+- Firebase product pricing:
+  https://firebase.google.com/docs/projects/billing/firebase-pricing-plans
+
+Firebase Authentication (most methods) and Firebase Cloud Messaging are listed
+as no-cost Firebase products, but other Firebase products may have quotas or
+require a billing plan. Do not assume every Firebase service is free.
+
+H. REAL-TIME MESSAGING
+
+Start with a simple, reliable approach:
+- Store messages in PostgreSQL.
+- Load message history using paginated API endpoints.
+- Use modest polling or an existing real-time service for new messages initially.
+- Add Socket.IO only if the current backend is a suitable persistent Node server.
+- Do not add Redis, Pusher or Ably subscriptions at the beginning.
+
+If a free Render instance is used for Socket.IO, expect idle spin-down and
+reconnection/cold-start limitations. Test reconnect behaviour. Do not promise
+always-on instant messaging on a sleeping free server.
+
+I. SECURITY AND VALIDATION
+
+- Zod: https://zod.dev/
+- Helmet (Express security headers): https://helmetjs.github.io/
+- DOMPurify (sanitize user-generated HTML): https://github.com/cure53/DOMPurify
+- Cloudflare Turnstile (bot protection): https://www.cloudflare.com/products/turnstile/
+- OWASP Cheat Sheet Series: https://cheatsheetseries.owasp.org/
+
+Use server-side authorization on every protected operation. Enforce upload
+limits, rate limits, ownership checks, safe rendering, CSRF protection where
+applicable, and audit logs for moderation actions.
+
+============================================================
+PART 3 — DO NOT USE AT THE BEGINNING
+============================================================
+
+Avoid these costs and complexities until the platform has real usage:
+
+- Paid managed Redis.
+- Paid Meilisearch Cloud or Elasticsearch hosting.
+- Paid Pusher or Ably plans.
+- Cloudflare Stream or other paid video delivery.
+- Paid Cloudinary transformations if R2 plus basic processing is sufficient.
+- Paid email marketing platforms.
+- Paid AI moderation APIs.
+- Paid recommendation/AI APIs.
+- Separate paid database.
+- A second authentication provider.
+- Microservices and Kubernetes.
+- Audio/video calling infrastructure.
+- Complex machine-learning recommendation systems.
+
+Do not call a service “free and unlimited”. Check its current plan and quotas.
+Never put secret API keys in frontend JavaScript or GitHub.
+
+============================================================
+PART 4 — SOCIAL PRODUCT FEATURES
+============================================================
+
+PHASE 1 — FOUNDATION AND PROFILES
+1. Use the existing Firebase-authenticated user.
+2. Link the account to the existing student profile using Firebase UID.
+3. Display name, profile photo, university, faculty, department, level and
+   course only according to the user's privacy settings.
+4. Allow editing of biography and permitted profile fields.
+5. Add profile visibility controls.
+6. Add block and report actions.
+7. Add account deletion/export workflow consistent with the platform's policies.
+8. Do not create a second registration or login flow.
+
+PHASE 2 — POSTS AND FEED
+1. Text posts.
+2. Image posts.
+3. Optional link previews with safe URL handling.
+4. Edit and delete own posts.
+5. Like/reaction and unlike.
+6. Comments and threaded replies.
+7. Repost/share.
+8. Bookmark/save.
+9. Hashtags and user mentions.
+10. Feed pagination or infinite scrolling.
+11. Feed sorting: latest first initially.
+12. Report post.
+13. Post visibility: public, followers/friends, or group where supported.
+14. Empty, loading, offline and error states.
+
+PHASE 3 — FRIENDS AND FOLLOWERS
+1. Send, accept, reject and cancel friend requests.
+2. Follow and unfollow.
+3. Followers/following lists.
+4. Mutual connections.
+5. Suggested students based on shared university or groups, using transparent
+   simple rules rather than paid AI.
+6. Blocked-user restrictions.
+
+PHASE 4 — GROUPS AND COMMUNITIES
+1. Create public/private groups.
+2. University, faculty, department, course and legal-interest groups.
+3. Join/leave groups.
+4. Private-group membership requests.
+5. Group roles: owner, admin, moderator, member.
+6. Group posts and comments.
+7. Group announcements.
+8. Report group content.
+9. Group search and discovery.
+
+PHASE 5 — MESSAGING
+1. One-to-one conversations.
+2. Group conversations.
+3. Text messages.
+4. Image/file attachments with strict limits.
+5. Conversation list and unread count.
+6. Message timestamps.
+7. Pagination for message history.
+8. Blocked-user restrictions.
+9. Report conversation/message.
+10. Reconnection and duplicate-message protection.
+11. Do not implement voice/video calls in the first release.
+
+PHASE 6 — NOTIFICATIONS
+1. Likes and reactions.
+2. Comments and replies.
+3. Friend requests and acceptances.
+4. New followers.
+5. Mentions.
+6. Group invitations and membership decisions.
+7. New messages.
+8. Mark as read/unread.
+9. Notification preferences.
+10. In-app notification list.
+11. Optional push notifications after the basic system is stable.
+
+PHASE 7 — FIRE COUNSEL INTEGRATION
+1. Share published Fire Counsel articles into the social feed.
+2. Keep each article's canonical public URL.
+3. Show author, title, excerpt and approved cover image.
+4. Clicking an article opens the correct Fire Counsel article page.
+5. Share study resources only when the owner has permission to share them.
+6. Never expose private notes, private library files, exam submissions or
+   restricted course materials through social links.
+7. Provide links back to relevant Fire Counsel learning tools.
+8. Keep one account identity across the application.
+
+PHASE 8 — SEARCH AND DISCOVERY
+1. Search students.
+2. Search posts.
+3. Search groups.
+4. Search hashtags.
+5. Search public articles.
+6. Add pagination, indexes and rate limits.
+7. Start with PostgreSQL search. Add a separate search engine only when needed.
+
+PHASE 9 — MODERATION AND ADMIN
+1. Report users, posts, comments, groups and messages.
+2. Admin moderation queue.
+3. Remove content with recorded reason.
+4. Warn, suspend or restrict accounts according to policy.
+5. Review appeals if the platform supports them.
+6. Keep an audit trail of admin actions.
+7. Protect admin routes using existing server-side admin authorization.
+8. Never grant admin access based on a profile field supplied by the client.
+9. Provide community rules and privacy/reporting guidance.
+
+============================================================
+PART 5 — DATABASE DESIGN
+============================================================
+
+Inspect the existing schema before creating tables. Reuse existing users and
+student profile tables. Do not create duplicate identity records.
+
+Suggested entities (adapt names and relations to the existing schema):
+
+- users / student_profiles
+- social_profiles (only if profile fields cannot sensibly live in the existing
+  student profile)
+- posts
+- post_media
+- post_reactions
+- comments
+- comment_reactions (optional)
+- follows
+- friend_requests
+- friendships
+- bookmarks
+- hashtags
+- post_hashtags
+- groups
+- group_members
+- group_join_requests
+- conversations
+- conversation_members
+- messages
+- message_attachments
+- notifications
+- notification_preferences
+- user_blocks
+- content_reports
+- moderation_actions
+- audit_logs
+
+Database requirements:
+- Use UUID or the project's existing primary-key convention.
+- Add foreign keys and appropriate indexes.
+- Add unique constraints to prevent duplicate reactions, follows, memberships
+  and friendship relationships.
+- Store timestamps in UTC.
+- Paginate large feeds and message histories.
+- Use transactions for multi-step operations.
+- Use soft deletion where moderation/legal retention policy requires it.
+- Define a documented retention/deletion policy.
+- Never store passwords from Google authentication.
+- Never store file binaries in PostgreSQL.
+- Never trust user IDs supplied by the browser; derive identity from the
+  verified Firebase token on the server.
+
+============================================================
+PART 6 — SECURITY, PRIVACY AND PERFORMANCE
+============================================================
+
+1. Verify Firebase ID tokens on the backend for every authenticated API request.
+2. Derive the authenticated UID from the verified token.
+3. Check resource ownership and group membership server-side.
+4. Enforce authorization on reads as well as writes.
+5. Prevent users from editing/deleting another user's content.
+6. Validate every request body, query parameter and uploaded file.
+7. Set strict image/file size limits.
+8. Allow only approved MIME types and inspect file signatures where practical.
+9. Use signed uploads or a backend-mediated upload process.
+10. Prevent stored and reflected XSS.
+11. Use parameterized SQL or safe ORM queries.
+12. Rate-limit login-adjacent, posting, commenting, messaging and search actions.
+13. Protect secrets with environment variables and host secret storage.
+14. Do not log access tokens, private messages or sensitive profile data.
+15. Provide block, report and privacy controls.
+16. Add indexes and cursor pagination for growing feeds.
+17. Lazy-load images and use thumbnails.
+18. Compress images before upload where possible.
+19. Avoid autoplaying large videos.
+20. Add backups and test restoration. A free database plan is not a backup plan.
+
+============================================================
+PART 7 — COMPLETE AI CODING AGENT IMPLEMENTATION PROMPT
+============================================================
+
+ROLE:
+You are a senior full-stack engineer, PostgreSQL database architect, application
+security engineer and mobile-first product designer. You are working on the
+existing Fire Counsel application.
+
+PROJECT:
+Build “Fire Counsel Social”, an integrated student social network for Nigerian
+law students, within the current Fire Counsel application.
+
+NON-NEGOTIABLE EXISTING PROJECT RULES:
+
+1. Inspect the complete repository and identify the frontend framework, backend,
+   route structure, authentication flow, database schema, deployment and
+   existing UI components before making changes.
+2. Preserve all working Fire Counsel features.
+3. Preserve the existing Firebase Google Authentication implementation.
+4. Preserve the existing Neon PostgreSQL database and existing backend unless
+   inspection proves a specific change is necessary.
+5. Reuse the authenticated Firebase UID and existing student profile. Do not
+   create duplicate users, duplicate profiles or another login system.
+6. Do not rewrite the entire project.
+7. Do not change unrelated routes, API behaviour, study tools, articles, library,
+   examinations or admin functionality.
+8. Do not remove existing data or run destructive migrations.
+9. Do not introduce a paid API, paid subscription, paid hosting dependency or
+   paid model.
+10. Do not enable a paid plan or billing. Ask for approval before any action that
+    could create a charge.
+11. Prefer existing dependencies. Add only small, maintained, open-source
+    dependencies that are genuinely necessary.
+12. Do not invent environment variables, database tables, API endpoints or
+    provider capabilities. Inspect and document them first.
+
+DESIGN SYSTEM:
+
+Use Fire Counsel's existing black and orange identity:
+- Deep black/charcoal backgrounds.
+- Controlled orange highlights.
+- Clear typography and accessible contrast.
+- Professional legal technology appearance.
+- Responsive mobile-first layouts.
+- No childish gradients, excessive glowing effects or unnecessary decoration.
+- Consistent cards, buttons, spacing and navigation.
+- Respect reduced-motion preferences.
+- Provide loading, empty, offline, success and error states.
+
+MAIN NAVIGATION:
+
+Integrate social features into the existing Fire Counsel navigation. Use a
+clear Social entry point. Do not replace the existing dashboard or learning
+navigation. On mobile, use a compact navigation pattern that does not obscure
+content. Ensure keyboard and screen-reader accessibility.
+
+BUILD IN THIS ORDER:
+
+MILESTONE 0 — REPOSITORY AUDIT
+- Inspect the repository and write a short architecture report.
+- Identify existing Firebase UID handling and token verification.
+- Identify existing student profile source of truth.
+- Identify current database schema and migrations.
+- Identify existing API conventions and authorization middleware.
+- Identify existing storage and upload functionality.
+- Identify hosting limitations and environment variables.
+- List proposed files, tables, routes and dependencies before implementation.
+- Do not change code during the audit.
+
+MILESTONE 1 — DATABASE AND IDENTITY
+- Reuse the existing student identity.
+- Design only the necessary social tables.
+- Create reversible, non-destructive migrations.
+- Add foreign keys, unique constraints and indexes.
+- Add server-side Firebase token verification if not already implemented.
+- Add authorization helpers and request validation.
+- Test that one Firebase UID maps to one existing student profile.
+
+MILESTONE 2 — PROFILES
+- Add social profile view and edit capability.
+- Display only permitted student details.
+- Add privacy settings.
+- Add block/report actions.
+- Prevent users from changing protected identity fields or role privileges.
+
+MILESTONE 3 — POSTS AND FEED
+- Build text and image posts.
+- Build feed pagination with stable cursor ordering.
+- Add reactions, comments, replies, reposts and bookmarks.
+- Add edit/delete ownership checks.
+- Add hashtags and mentions.
+- Start with newest-first feed ordering.
+- Prevent duplicate reactions and repeated requests.
+- Optimize images and show lightweight previews.
+- Never load the entire feed at once.
+
+MILESTONE 4 — CONNECTIONS AND GROUPS
+- Build follows and friend requests.
+- Build public/private groups and membership roles.
+- Enforce group access on the backend.
+- Add group feeds and announcements.
+- Add search and discovery using PostgreSQL first.
+
+MILESTONE 5 — MESSAGING
+- Build private and group conversations.
+- Persist all messages in PostgreSQL.
+- Add pagination, unread counts and safe attachments.
+- Use the existing persistent backend's WebSocket capability if suitable.
+- Otherwise begin with a modest polling approach and design a clean interface
+  that can later support WebSockets.
+- Handle reconnects, retries and duplicate delivery safely.
+- Do not promise real-time availability from a sleeping free server.
+- Do not build audio/video calling in this milestone.
+
+MILESTONE 6 — NOTIFICATIONS
+- Store notifications in PostgreSQL.
+- Build unread counts and mark-as-read behaviour.
+- Add preferences and notification pagination.
+- Add Firebase Cloud Messaging only where supported and configured.
+- Do not add paid notification providers.
+
+MILESTONE 7 — FIRE COUNSEL ARTICLE INTEGRATION
+- Allow sharing existing public Fire Counsel articles.
+- Use canonical article URLs and existing article records.
+- Show a safe title, excerpt and approved image.
+- Do not expose private study materials, exam submissions, personal notes or
+  private files.
+- Preserve the current publication system and SEO behaviour.
+
+MILESTONE 8 — MODERATION
+- Build reporting workflows and an admin review queue.
+- Use existing administrator roles and server-side permissions.
+- Record moderation actions and reasons.
+- Add rate limits and spam prevention.
+- Never trust a client-supplied isAdmin field.
+- Do not automatically delete legitimate content based only on an unverified
+  AI or keyword score.
+
+MILESTONE 9 — TESTING AND RELEASE
+- Test authentication and token expiry.
+- Test direct API access without authentication.
+- Test ownership and authorization for every resource.
+- Test cross-user data leakage.
+- Test blocked users and private groups.
+- Test malicious HTML and unsafe links.
+- Test oversized and invalid uploads.
+- Test duplicate reactions and message retries.
+- Test mobile layouts and low-bandwidth behaviour.
+- Test database migration and rollback.
+- Test backup and restoration.
+- Run existing Fire Counsel regression tests.
+- Provide a release report and known limitations.
+
+API DESIGN:
+
+Follow the existing project's API conventions. Use consistent response formats,
+validation errors, pagination and status codes. Suggested logical endpoints:
+
+- GET/PUT social profile
+- GET/POST feed
+- GET/PUT/DELETE posts
+- POST/DELETE reactions
+- GET/POST comments
+- POST/DELETE bookmarks
+- POST/GET friend requests
+- POST/DELETE follows
+- GET/POST groups
+- POST/DELETE group membership
+- GET/POST conversations
+- GET/POST messages
+- GET/POST notifications
+- POST reports
+- Admin moderation endpoints protected by existing admin middleware
+
+These are logical operations, not permission to create duplicate or conflicting
+routes. Inspect existing routes first.
+
+UPLOAD REQUIREMENTS:
+
+- Prefer Cloudflare R2 only after checking the current account's free allowance
+  and setup requirements.
+- Keep file metadata in PostgreSQL and binary files in object storage.
+- Use safe object keys, not raw user filenames.
+- Enforce per-file and per-user limits.
+- Verify MIME type and file signature.
+- Restrict uploads to approved image formats for the first release.
+- Do not support large video uploads in version 1.
+- Prevent unauthorized file access.
+- Do not expose private files through public bucket URLs.
+
+COST CONTROL:
+
+- Use existing services first.
+- Use Neon free plan within its current quotas.
+- Use Firebase Authentication and FCM where their no-cost terms apply.
+- Use Cloudflare R2 only within its free allowance.
+- Use PostgreSQL full-text search before adding another search engine.
+- Do not add Redis until there is a measured need.
+- Do not add paid Pusher/Ably, Cloudinary, video delivery, email or AI APIs.
+- Do not run a permanently hosted extra service merely for convenience.
+- Add pagination, indexes, caching only where justified and bounded.
+- Add a usage/cost checklist to the deployment documentation.
+- Warn before approaching provider limits.
+- Do not silently upgrade or incur charges.
+
+DELIVERABLES:
+
+1. Architecture audit report.
+2. Database schema and safe migrations.
+3. Implemented frontend pages and responsive components.
+4. Backend routes, validation and authorization.
+5. Storage integration if approved and configured.
+6. Tests for security and core functionality.
+7. Environment variable documentation without secrets.
+8. Deployment instructions for the existing hosting setup.
+9. Free-tier quota and cost-control notes.
+10. List of unfinished features and known limitations.
+
+WORKING METHOD:
+
+Work milestone by milestone. After each milestone:
+- Summarize exactly what changed.
+- List files created or modified.
+- List migrations and commands.
+- Run tests and report actual results.
+- Identify any required environment variables.
+- Stop if a destructive change, paid service, billing activation or architecture
+  replacement is required; explain and request approval.
+
+FINAL ACCEPTANCE:
+
+Fire Counsel Social must work within the existing Fire Counsel application,
+reuse the existing student identity, protect private student information, work
+well on mobile, and remain within the selected free service quotas during the
+initial development stage. No existing Fire Counsel feature may be broken.
+
+============================================================
+PART 8 — DEVELOPMENT PRIORITY CHECKLIST
+============================================================
+
+[ ] Audit existing repository and architecture
+[ ] Confirm Firebase UID and student profile mapping
+[ ] Confirm Neon database and migrations
+[ ] Build social profile
+[ ] Build text posts
+[ ] Build image uploads
+[ ] Build feed pagination
+[ ] Build reactions and comments
+[ ] Build follows and friend requests
+[ ] Build groups
+[ ] Build in-app notifications
+[ ] Build private messaging
+[ ] Integrate public Fire Counsel articles
+[ ] Build search
+[ ] Build reporting and moderation
+[ ] Add security and performance tests
+[ ] Verify free-tier usage
+[ ] Deploy and monitor
+
+============================================================
+PART 9 — OFFICIAL PRICING AND DOCUMENTATION LINKS
+============================================================
+
+Cloudflare developer platform:
+https://www.cloudflare.com/plans/developer-platform-pricing/
+
+Cloudflare Workers pricing:
+https://developers.cloudflare.com/workers/platform/pricing/
+
+Cloudflare R2 pricing:
+https://developers.cloudflare.com/r2/pricing/
+
+Cloudflare Pages:
+https://pages.cloudflare.com/
+
+Neon plan limits:
+https://neon.com/docs/introduction/plans
+
+Firebase pricing plans:
+https://firebase.google.com/docs/projects/billing/firebase-pricing-plans
+
+Firebase Cloud Messaging:
+https://firebase.google.com/docs/cloud-messaging
+
+Render free service limitations:
+https://render.com/docs/free
+
+Meilisearch open source:
+https://www.meilisearch.com/open-source
+
+PostgreSQL documentation:
+https://www.postgresql.org/docs/
+
+OWASP security guidance:
+https://cheatsheetseries.owasp.org/
+
+============================================================
+FINAL NOTE
+============================================================
+
+The most economical approach is not to assemble the largest number of tools.
+It is to reuse Fire Counsel's existing application, Firebase authentication,
+Neon database, current backend and hosting wherever possible.
+
+Start with profiles, posts, images, comments, reactions and groups. Add messaging
+and more demanding features after the first release is stable and actual usage
+justifies them.
+
+A free tier is a starting allowance, not a promise of unlimited production
+capacity. Protect the project from unexpected bills by checking quotas and
+requiring explicit approval before enabling paid services.
+
+END OF DOCUMENT

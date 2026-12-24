@@ -1,5 +1,6 @@
 export type WorkspaceTab =
   | 'overview'
+  | 'social'
   | 'library'
   | 'exams'
   | 'schedule'

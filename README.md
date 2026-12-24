@@ -14,6 +14,7 @@ hosting, and uses the same Neon database, Google sign-in and AI as Fire Counsel.
    - `DATABASE_URL`: the same value as on the Fire Counsel server
    - `AI_API_KEY`: the same value as on the Fire Counsel server (`VICTORIOUS_API_KEY` works too)
    - `SESSION_SECRET`: a new random value of at least 32 characters
+   - `SOCIAL_DATABASE_URL`: a **new** Neon project for Fire Counsel Social (not the shared one above)
    `docs/SHARED_NEON_SETUP.md` lists every variable, which Fire Counsel ones are
    deliberately *not* used here, and how to prove the two apps share one database.
 4. In Firebase, open Authentication, Settings, Authorized domains, and add the Worker's address.
@@ -49,6 +50,22 @@ therefore finishes that sign-in silently with `prompt: none`
 account already signed in on the browser, so the same Google account gives the
 same Firebase UID and the same Neon rows. When Google has to ask the student
 something, the visit lands back on the ordinary sign-in page.
+
+## Fire Counsel Social
+
+The student social network lives inside this workspace (sidebar: **Fire
+Counsel Social**): TikTok-style Reels, LinkedIn-style profiles and
+Medium-style articles, with Fire Counsel AI writing help everywhere — grammar
+fixes, ideas, outlines, summaries and bio writing, with an offline fallback
+when no AI key is set.
+
+Social runs on its **own new Neon database** (`SOCIAL_DATABASE_URL`), *not*
+the shared `DATABASE_URL` above — create a new Neon project for it, set the
+variable, and the `fc_social` tables + seeded pseudo demo world appear on
+first use. Without the variable, Social runs in memory with those same demo
+("pseudo") students. An admin deletes pseudo profiles, clears reports and
+reads the audit trail on the **separate Social Admin page** (`/admin.html`),
+linked from the main Admin Studio header. Full details: `docs/SOCIAL.md`.
 
 ## Work on it
 

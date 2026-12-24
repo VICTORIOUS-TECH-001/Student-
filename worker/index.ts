@@ -18,10 +18,18 @@ export default {
     const resolved = resolveAppEnv(env);
     // A Worker cannot share a database socket between requests.
     const DB = createNeonDriver(resolved.DATABASE_URL);
+    // Social's own NEW Neon database — separate secret, separate driver.
+    let SOCIAL_DB: ReturnType<typeof createNeonDriver> = null;
     try {
-      return await api.fetch(request, { ...resolved, DB }, ctx as never);
+      SOCIAL_DB = createNeonDriver(resolved.SOCIAL_DATABASE_URL, 'Fire Counsel Social (new Neon)');
+    } catch (err) {
+      console.error('Fire Counsel Social database not opened:', err instanceof Error ? err.message : err);
+    }
+    try {
+      return await api.fetch(request, { ...resolved, DB, SOCIAL_DB }, ctx as never);
     } finally {
       if (DB) ctx.waitUntil(DB.end());
+      if (SOCIAL_DB) ctx.waitUntil(SOCIAL_DB.end());
     }
   },
 };

@@ -74,3 +74,37 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(249, 115, 22, 0.5);
 }
+
+/* Fire Counsel Social — reels & stories motion */
+.scrollbar-none { scrollbar-width: none; }
+.scrollbar-none::-webkit-scrollbar { display: none; }
+
+@keyframes fc-kenburns {
+  from { transform: scale(1) translateY(0); }
+  to { transform: scale(1.14) translateY(-2.5%); }
+}
+.reel-kenburns { animation: fc-kenburns 16s ease-in-out infinite alternate; }
+
+@keyframes fc-reel-progress {
+  from { width: 0%; }
+  to { width: 100%; }
+}
+.reel-progress {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 4px;
+  background: linear-gradient(90deg, #EA580C, #F97316);
+  transform-origin: left;
+  animation: fc-reel-progress 15s linear forwards;
+}
+
+@keyframes fc-story-progress {
+  from { width: 0%; }
+  to { width: 100%; }
+}
+.story-progress {
+  display: block; height: 100%;
+  animation: fc-story-progress 5s linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reel-kenburns, .reel-progress, .story-progress { animation: none; }
+}

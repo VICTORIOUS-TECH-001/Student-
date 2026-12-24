@@ -23,6 +23,7 @@ import { SettingsPage } from './components/SettingsPage.tsx';
 import { AdminStudioApp } from './components/AdminStudioApp.tsx';
 import { SignInPage } from './components/SignInPage.tsx';
 import { StudyCoachPage } from './components/StudyCoachPage.tsx';
+import { SocialPage } from './components/social/SocialPage.tsx';
 import { WorkspaceConfigProvider } from './lib/workspaceConfig.tsx';
 import type {
   DirectSharedMaterial,
@@ -401,6 +402,8 @@ function StudentWorkspaceApp() {
               }}
             />
           )}
+
+          {activeTab === 'social' && <SocialPage user={user} />}
 
           {activeTab === 'coach' && (
             <StudyCoachPage

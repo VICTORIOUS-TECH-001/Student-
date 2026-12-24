@@ -18,6 +18,7 @@ import {
   ChevronDown,
   User,
   Brain,
+  Flame,
 } from 'lucide-react';
 import { FireCounselLogo } from './FireCounselLogo.tsx';
 import { useWorkspaceConfig } from '../lib/workspaceConfig.tsx';
@@ -55,6 +56,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
 
   const navItems: Array<{ id: WorkspaceTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'overview', label: copy.navOverview, icon: Home },
+    { id: 'social', label: 'Fire Counsel Social', icon: Flame },
     { id: 'library', label: copy.navLibrary, icon: BookOpen },
     { id: 'coach', label: 'Study Coach', icon: Brain },
     { id: 'exams', label: copy.navExams, icon: Scale },
@@ -310,9 +312,9 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         >
           {[
             { id: 'overview' as WorkspaceTab, label: 'Home', icon: Home },
-            { id: 'library' as WorkspaceTab, label: 'Library', icon: BookOpen },
+            { id: 'social' as WorkspaceTab, label: 'Social', icon: Flame },
             { id: 'exams' as WorkspaceTab, label: 'Exams', icon: Scale },
-            { id: 'coach' as WorkspaceTab, label: 'Coach', icon: Brain },
+            { id: 'library' as WorkspaceTab, label: 'Library', icon: BookOpen },
             { id: 'settings' as WorkspaceTab, label: 'Profile', icon: User },
           ].map((tab) => {
             const Icon = tab.icon;

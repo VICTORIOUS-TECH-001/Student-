@@ -12,14 +12,40 @@ hosting, and uses the same Neon database, Google sign-in and AI as Fire Counsel.
    The build uses `bun.lock`; `npm install` does not work with these versions.
 3. Add these secrets to the Worker:
    - `DATABASE_URL`: the same value as on the Fire Counsel server
-   - `AI_API_KEY`: the same value as on the Fire Counsel server
+   - `AI_API_KEY`: the same value as on the Fire Counsel server (`VICTORIOUS_API_KEY` works too)
    - `SESSION_SECRET`: a new random value of at least 32 characters
+   `docs/SHARED_NEON_SETUP.md` lists every variable, which Fire Counsel ones are
+   deliberately *not* used here, and how to prove the two apps share one database.
 4. In Firebase, open Authentication, Settings, Authorized domains, and add the Worker's address.
 5. Open the address, sign in with Google and check your own results and memory.
 6. In the Fire Counsel repository, put the address in `STUDENT_WORKSPACE_URL` in `student-workspace.js`.
    That switches students over. Emptying it switches them back.
 
 If Fire Counsel's own address changes, build with `VITE_FIRE_COUNSEL_URL` set to the new one.
+
+### Check the deployment before students see it
+
+```bash
+npm run preflight                         # DATABASE_URL, SESSION_SECRET, schema, shared UIDs
+npm run preflight -- --uid=<firebase uid> # one real student, by the UID Fire Counsel uses
+```
+
+`/api/health` reports the same thing at runtime: `databaseMode`, `signIn.ready`
+and `firebaseProjectId`. A workspace that can read Neon says
+`databaseMode: "neon_postgres"`. A `"preview_local"` there means `DATABASE_URL`
+never reached the Worker, which is why students would keep meeting the sign-in
+wall.
+
+### Why a student is not asked to sign in again
+
+Firebase keeps a student's Google sign-in per origin, so the workspace origin
+starts empty even for a student signed in on the main site. The workspace
+therefore finishes that sign-in silently with `prompt: none`
+(`silentGoogleSignIn()` in `src/lib/firebase.ts`, decided once per tab in
+`src/lib/silentSignIn.ts`) before showing anything. Google answers with the
+account already signed in on the browser, so the same Google account gives the
+same Firebase UID and the same Neon rows. When Google has to ask the student
+something, the visit lands back on the ordinary sign-in page.
 
 ## Work on it
 

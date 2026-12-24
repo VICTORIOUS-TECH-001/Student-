@@ -433,6 +433,14 @@ export interface DirectSharedMaterial {
 
 export interface SystemHealthStatus {
   databaseMode: 'neon_postgres' | 'preview_local';
+  /** Whether this deployment can open a Google session at all. */
+  signIn?: {
+    databaseConnected: boolean;
+    sessionSecretConfigured: boolean;
+    ready: boolean;
+  };
+  /** The Firebase project student ID tokens are checked against. */
+  firebaseProjectId?: string;
   providers: {
     gemini: boolean;
     openaiCompatible: boolean;

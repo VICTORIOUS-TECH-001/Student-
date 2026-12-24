@@ -3,7 +3,8 @@ import { z } from 'zod';
 import type { DatabaseDriver } from './database.ts';
 import { FireCounselRepository } from './db.ts';
 import { ACADEMIC_LEVELS, signInFireCounselAccount } from './fireCounselAccount.ts';
-import { SignInError, verifyFirebaseIdToken } from './firebaseToken.ts';
+import { FIREBASE_PROJECT_ID, SignInError, verifyFirebaseIdToken } from './firebaseToken.ts';
+import { signInReadiness } from './env.ts';
 import {
   addCard, addTask, forgetFact, rateReview, recordMarkedExam, rememberFact, rememberFromMessage, removeTask,
   setRecommendation, setTaskDone, studentBrief, studyOverview, withAiAllowance,
@@ -43,6 +44,8 @@ import type {
 
 export interface AppEnv extends AIRouterEnv, NotificationEnv {
   DATABASE_URL?: string;
+  /** Fire Counsel accepts the AI key under either name; see resolveAppEnv. */
+  VICTORIOUS_API_KEY?: string;
   /** Opened by server.ts or worker/index.ts from DATABASE_URL. */
   DB?: DatabaseDriver | null;
   SESSION_SECRET?: string;
@@ -115,9 +118,15 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
     const env = getEnv(c);
     const repo = getRepo(c);
     const avail = getProviderAvailability(env);
+    const readiness = signInReadiness(env);
     return c.json({
       ok: true,
       databaseMode: repo.mode,
+      // Enough to tell a broken deployment from a signed-out student: both
+      // values must be true before Google sign-in can open a workspace.
+      signIn: readiness,
+      // Names the Firebase project the ID tokens are checked against.
+      firebaseProjectId: FIREBASE_PROJECT_ID,
       sampleSignIn: sampleSignIn(env),
       intelligenceReady: avail.firecounsel || avail.gemini || avail.openaiCompatible || avail.cloudflareWorkersAi,
       providers: {
@@ -141,7 +150,10 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
   // Google sign-in with the student's Fire Counsel account.
   app.post('/api/auth/firebase', async (c) => {
     const env = getEnv(c);
-    if (!env.DB) throw new SignInError(503, 'The Fire Counsel database is not connected yet.');
+    if (!env.DB) {
+      console.error('DATABASE_URL is not set on this deployment, so the shared Fire Counsel data cannot be read.');
+      throw new SignInError(503, 'The Fire Counsel database is not connected yet.');
+    }
     if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32) {
       console.error('SESSION_SECRET must be set to at least 32 characters.');
       throw new SignInError(503, 'Sign-in is not set up on this server yet.');

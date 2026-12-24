@@ -202,7 +202,7 @@ export const Composer: React.FC<Props> = ({ me, groups, initialText, initialType
               value={body}
               onChange={(e) => setBody(e.target.value)}
               rows={type === 'article' ? 10 : 4}
-              placeholder={type === 'article' ? 'Tell it like a Medium story, argue it like a moot…\n\n## Start with the problem\nYour opening hook goes here.' : 'Write naturally — AI tools below can fix grammar, tighten, expand, or give you ideas…'}
+              placeholder={type === 'article' ? 'Open like a story, argue it like a moot…\n\n## Start with the problem\nYour opening hook goes here.' : 'Write naturally — AI tools below can fix grammar, tighten, expand, or give you ideas…'}
               className={`${inputClsLite} min-h-[110px]`}
               maxLength={12000}
             />

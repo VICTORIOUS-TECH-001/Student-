@@ -37,7 +37,7 @@ export const ArticlesView: React.FC<Props> = ({ posts, meId, bookmarkedIds, prof
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="font-display text-xl font-semibold text-neutral-900 dark:text-white flex items-center gap-2">
           <FileText className="w-6 h-6 text-[#EA580C]" /> Articles
-          <span className="text-sm font-normal text-neutral-400">Medium depth, LinkedIn credibility</span>
+          <span className="text-sm font-normal text-neutral-400">Long-form writing by students, for students</span>
         </h2>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <div className="relative">

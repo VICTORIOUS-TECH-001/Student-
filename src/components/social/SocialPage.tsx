@@ -19,6 +19,7 @@ import { ArticleReader } from './ArticleReader.tsx';
 import { ReelsFeed } from './ReelsFeed.tsx';
 import { StoriesRow } from './StoriesRow.tsx';
 import { Avatar, EmptyState, PseudoBadge, SectionTitle, VerifiedBadge } from './socialUi.tsx';
+import { FireCounselLogo } from '../FireCounselLogo.tsx';
 
 type SubTab = 'feed' | 'reels' | 'articles' | 'explore' | 'groups' | 'messages' | 'saved' | 'alerts' | 'profile';
 type FeedFilter = 'foryou' | 'following' | 'latest' | `group:${string}` | `tag:${string}`;
@@ -255,15 +256,20 @@ export const SocialPage: React.FC<{ user: UserProfile }> = ({ user }) => {
   return (
     <div className="space-y-4">
       {/* Hero */}
-      <section className="relative overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0B0D] text-white px-5 py-6 sm:px-7">
-        <div className="absolute -right-10 -top-16 w-56 h-56 rounded-full bg-[#EA580C]/25 blur-3xl" aria-hidden />
+      <section className="relative overflow-hidden rounded-3xl border border-[#EA580C]/30 bg-[#0B0B0D] text-white px-5 py-6 sm:px-7">
+        <img src="/src/assets/images/fire-counsel-justice-bg.png" alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover object-[78%_center] opacity-90" />
+        <div className="absolute inset-0 bg-gradient-to-r from-black/92 via-black/72 to-black/15" aria-hidden />
         <div className="relative">
-          <p className="inline-flex items-center gap-1.5 rounded-full bg-[#EA580C] px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide">
-            <Flame className="w-3.5 h-3.5" /> Fire Counsel Social
-          </p>
-          <h1 className="font-display text-2xl sm:text-[2rem] leading-tight font-semibold mt-3 max-w-xl">Learn in public. Argue well. Grow together.</h1>
-          <p className="text-sm text-white/70 mt-1.5 max-w-xl leading-relaxed">
-            TikTok-speed reels, LinkedIn-credible profiles, Medium-deep articles — one student network for Nigerian law, with Fire Counsel AI beside you as you write.
+          <div className="flex items-center gap-3">
+            <FireCounselLogo className="w-12 h-12 shrink-0 drop-shadow-[0_2px_10px_rgba(234,88,12,0.45)]" />
+            <div>
+              <p className="font-display text-lg font-bold tracking-wide leading-none">FIRE COUNSEL</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#FB923C] mt-1">Social · Student Network</p>
+            </div>
+          </div>
+          <h1 className="font-display text-2xl sm:text-[2rem] leading-tight font-semibold mt-4 max-w-xl">Learn in public. Argue well. Grow together.</h1>
+          <p className="text-sm text-white/75 mt-1.5 max-w-xl leading-relaxed">
+            Short video lessons, credible student profiles and long-form articles — one Fire Counsel community for Nigerian law students, with Fire Counsel AI beside you as you write.
           </p>
           <div className="flex flex-wrap gap-2 mt-4">
             <button type="button" onClick={() => { setSubTab('reels'); }} className="inline-flex items-center gap-1.5 rounded-full bg-white text-neutral-900 px-4 min-h-[40px] text-sm font-bold hover:bg-orange-100"><Play className="w-4 h-4" /> Watch reels</button>

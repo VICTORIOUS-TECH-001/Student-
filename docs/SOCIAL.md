@@ -1,7 +1,7 @@
 # Fire Counsel Social — build notes
 
 Fire Counsel Social is the student social network inside the Student workspace:
-TikTok-style **Reels**, LinkedIn-style **profiles**, Medium-style **articles**,
+Short-video **Reels**, professional **profiles**, long-form **articles**,
 plus feeds, groups, messages, stories and notifications — with Fire Counsel AI
 sitting beside the writer everywhere.
 
@@ -48,7 +48,7 @@ the new Neon database.
 
 A fresh Social database starts alive: **8 pseudo demo students** from Nigerian
 universities (UNN, UNILAG, UI, ABU, YabaTech, UNILORIN, Oxford), a featured
-Medium-depth article, discussion/question/poll/achievement posts, two reels,
+long-form article, discussion/question/poll/achievement posts, two reels,
 stories, four groups (one private), events, follows/friendships and a
 conversation. Seeded profiles carry `isPseudo: true`, ids `pseudo-*`, and a
 **Demo** badge in the UI — they can never sign in.
@@ -120,9 +120,9 @@ manager) while:
 - keeping the Student workspace's shell, sign-in, exams, library and admin
   untouched (Social is a new tab: **Fire Counsel Social** in the sidebar and
   mobile tab bar);
-- adding the TikTok layer the original lacked (**Reels** with snap-scroll,
+- adding the short-video layer the original lacked (**Reels** with snap-scroll,
   a right-hand action rail, poster reels that animate without video hosting),
-  **stories**, LinkedIn-style skill/achievement profiles, Medium-style
+  **stories**, professional skill/achievement profiles, long-form
   article reading (progress, references, responses, read-next), trending and
   suggested-student rails, and the AI writing desk above;
 - putting data on the **new Neon database** instead of the original's
@@ -170,3 +170,38 @@ and the client renders everything as text (no raw HTML injection).
 sign-in → bootstrap (pseudo world present, reels/article present), offline
 AI grammar fixes, post/react/comment/poll/follow/group/message/report flows,
 visibility rules, and the admin pseudo-deletion cascade + purge.
+
+## What remains to get it alive (owner checklist)
+
+The product is built and previewable today. These are the only steps between
+this preview and real students on Fire Counsel Social — in order:
+
+1. **Create the new Neon project for Social** (neon.tech → new project,
+   separate from the existing shared Fire Counsel database). Copy its
+   connection string.
+2. **Set the secret** `SOCIAL_DATABASE_URL` to that string:
+   Cloudflare → Worker `student` → Settings → Variables and Secrets
+   (or `npx wrangler secret put SOCIAL_DATABASE_URL`). Optionally run
+   `db/social-schema.sql` in the new project's SQL Editor first — or skip
+   it; the server creates the `fc_social` tables and seeds the pseudo demo
+   world on first load.
+3. **Confirm the other existing secrets are set** on the Worker:
+   `DATABASE_URL` (shared student/Fire Counsel DB), `SESSION_SECRET`
+   (32+ chars), and `AI_API_KEY` (for full Fire Counsel AI writing help;
+   offline grammar/ideas still work without it).
+4. **Deploy:** `bun run deploy` (or `npx wrangler deploy`). The build
+   produces both pages: `/` (workspace + Social tab) and `/admin.html`.
+5. **Verify in 2 minutes:** open `/api/health` → `social.mode` should read
+   `"neon_new"`. Open `/admin.html` → it should show the same (never the
+   amber “Preview mode” banner), with 8 pseudo profiles listed.
+6. **Firebase domain:** if the Worker address changed, add it in Firebase →
+   Authentication → Settings → Authorized domains, or Google sign-in will
+   refuse on that origin.
+7. **Use the demo world, then clear it:** let a few trusted students try the
+   seeded pseudo profiles, then in **Social Admin** delete the pseudo
+   profiles (individually or “Delete all pseudo profiles”) once real
+   students are posting. Real student profiles are never seeded.
+8. **Later, when usage grows (not required to launch):** move image uploads
+   to Cloudflare R2 object keys, add real video hosting for reels, and
+   switch search to PostgreSQL full-text — hooks for all three are noted
+   in the limitations above.

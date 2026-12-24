@@ -54,8 +54,8 @@ something, the visit lands back on the ordinary sign-in page.
 ## Fire Counsel Social
 
 The student social network lives inside this workspace (sidebar: **Fire
-Counsel Social**): TikTok-style Reels, LinkedIn-style profiles and
-Medium-style articles, with Fire Counsel AI writing help everywhere — grammar
+Counsel Social**): short-video Reels, professional student profiles and
+long-form articles, with Fire Counsel AI writing help everywhere — grammar
 fixes, ideas, outlines, summaries and bio writing, with an offline fallback
 when no AI key is set.
 

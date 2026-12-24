@@ -114,7 +114,7 @@ export const ReelsFeed: React.FC<Props> = ({ posts, meId, comments, profileOf, a
               {/* progress (poster reels loop on a 15s timer look) */}
               {i === active && !post.videoUrl && <div key={`${post.id}-${comments.length}`} className="reel-progress" />}
 
-              {/* Right rail — the TikTok pattern */}
+              {/* Right rail — quick actions beside the video */}
               <div className="absolute right-3 bottom-28 flex flex-col items-center gap-4 text-white">
                 <RailButton
                   icon={<Heart className={`w-6 h-6 ${liked ? 'fill-[#EA580C] text-[#EA580C]' : ''}`} />}

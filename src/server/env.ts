@@ -30,6 +30,9 @@ export function resolveAppEnv<T extends AppEnv>(binding: T): T & AppEnv {
   return {
     ...binding,
     DATABASE_URL: text(raw, 'DATABASE_URL'),
+    // Fire Counsel Social's OWN new Neon database — deliberately separate from
+    // the shared DATABASE_URL above (owner correction, Dec 2026).
+    SOCIAL_DATABASE_URL: text(raw, 'SOCIAL_DATABASE_URL'),
     SESSION_SECRET: text(raw, 'SESSION_SECRET'),
     APP_URL: text(raw, 'APP_URL'),
     AI_API_KEY: text(raw, 'AI_API_KEY') ?? text(raw, 'VICTORIOUS_API_KEY'),
@@ -42,6 +45,7 @@ export function resolveAppEnv<T extends AppEnv>(binding: T): T & AppEnv {
 /** The settings the local Node server reads from process.env, by the same names. */
 const NODE_ENV_KEYS = [
   'DATABASE_URL',
+  'SOCIAL_DATABASE_URL',
   'SESSION_SECRET',
   'APP_URL',
   'AI_API_KEY',

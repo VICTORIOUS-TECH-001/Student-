@@ -30,11 +30,11 @@ export function driverFromPool(pool: DatabasePool, end: () => Promise<void>): Da
 }
 
 /** Returns null when no database is set (local preview with sample data). */
-export function createNeonDriver(databaseUrl?: string): DatabaseDriver | null {
+export function createNeonDriver(databaseUrl?: string, label = 'Fire Counsel'): DatabaseDriver | null {
   const url = databaseUrl?.trim();
   if (!url) return null;
   if (!/^postgres(ql)?:\/\//.test(url) || !new URL(url).hostname.endsWith('.neon.tech')) {
-    throw new Error('DATABASE_URL must be the Neon connection string of the Fire Counsel database.');
+    throw new Error(`The ${label} database URL must be a Neon connection string.`);
   }
   const pool = new Pool({ connectionString: url, max: 4 });
   // An idle connection closed by Neon must not stop the Node server.

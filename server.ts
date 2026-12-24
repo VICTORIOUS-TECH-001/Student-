@@ -12,6 +12,16 @@ import type { NotificationRecord, ReadingGroupMessage } from './src/shared/types
 
 const PORT = Number(process.env.PORT) || 3000;
 const db = createNeonDriver(process.env.DATABASE_URL);
+// Fire Counsel Social gets its OWN new Neon database (SOCIAL_DATABASE_URL).
+// A broken/missing social URL must never take the Student workspace down, so
+// failure here falls back to the seeded in-memory pseudo-world with a warning.
+let socialDb: ReturnType<typeof createNeonDriver> = null;
+try {
+  socialDb = createNeonDriver(process.env.SOCIAL_DATABASE_URL, 'Fire Counsel Social (new Neon)');
+  if (!socialDb) console.log('Fire Counsel Social: SOCIAL_DATABASE_URL not set — running the seeded preview world in memory.');
+} catch (err) {
+  console.error('Fire Counsel Social database not opened:', err instanceof Error ? err.message : err);
+}
 
 interface AuthedSocket {
   ws: WebSocket;
@@ -45,7 +55,7 @@ async function startServer() {
   const wss = new WebSocketServer({ server, path: '/ws' });
 
   // Same names and defaults as the Fire Counsel service, via resolveNodeEnv.
-  const getEnv = (): AppEnv => ({ ...resolveNodeEnv(process.env), DB: db });
+  const getEnv = (): AppEnv => ({ ...resolveNodeEnv(process.env), DB: db, SOCIAL_DB: socialDb });
 
   wss.on('connection', (ws) => {
     let authed: AuthedSocket | null = null;

@@ -23,6 +23,7 @@ import { SettingsPage } from './components/SettingsPage.tsx';
 import { AdminStudioApp } from './components/AdminStudioApp.tsx';
 import { SignInPage } from './components/SignInPage.tsx';
 import { StudyCoachPage } from './components/StudyCoachPage.tsx';
+import { SocialPage } from './components/social/SocialPage.tsx';
 import { WorkspaceConfigProvider } from './lib/workspaceConfig.tsx';
 import type {
   DirectSharedMaterial,
@@ -164,7 +165,12 @@ function StudentWorkspaceApp() {
         setHealth(bootHealth);
 
         // Back from Google, or opening normally: finish any sign-in in flight.
-        await finishRedirectSignIn();
+        // Never let this hang the boot (storage-restricted iframes/previews can
+        // stall it): after 3s we simply proceed to our own session/sign-in.
+        await Promise.race([
+          finishRedirectSignIn().catch(() => false),
+          new Promise((resolve) => setTimeout(() => resolve(false), 3000)),
+        ]);
 
         let known: UserProfile | null = null;
         try {
@@ -401,6 +407,8 @@ function StudentWorkspaceApp() {
               }}
             />
           )}
+
+          {activeTab === 'social' && <SocialPage user={user} />}
 
           {activeTab === 'coach' && (
             <StudyCoachPage

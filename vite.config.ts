@@ -33,6 +33,16 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      rollupOptions: {
+        input: {
+          main: path.resolve(__dirname, 'index.html'),
+          // Separate Social Admin page (/admin.html), linked from the main
+          // Fire Counsel Admin Studio, per the owner's brief.
+          admin: path.resolve(__dirname, 'admin.html'),
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

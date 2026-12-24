@@ -77,10 +77,14 @@ test('a session needs both the shared database and a long enough secret', () => 
     databaseConnected: true,
     sessionSecretConfigured: true,
     ready: true,
+    missing: [],
   });
+  assert.deepEqual(signInReadiness({ DB: null, SESSION_SECRET: 'x'.repeat(32) }).missing, ['DATABASE_URL']);
+  assert.deepEqual(signInReadiness({ DB: driver, SESSION_SECRET: 'short' }).missing, ['SESSION_SECRET']);
+  assert.deepEqual(signInReadiness({ DB: driver, SESSION_SECRET: undefined }).missing, ['SESSION_SECRET']);
+  assert.deepEqual(signInReadiness({ DB: null, SESSION_SECRET: undefined }).missing, ['DATABASE_URL', 'SESSION_SECRET']);
   assert.equal(signInReadiness({ DB: null, SESSION_SECRET: 'x'.repeat(32) }).ready, false);
   assert.equal(signInReadiness({ DB: driver, SESSION_SECRET: 'short' }).ready, false);
-  assert.equal(signInReadiness({ DB: driver, SESSION_SECRET: undefined }).ready, false);
 });
 
 test('/api/health says why sign-in cannot open, and names the Firebase project', async () => {
@@ -91,7 +95,12 @@ test('/api/health says why sign-in cannot open, and names the Firebase project',
   assert.equal(body.ok, true);
   assert.equal(body.databaseMode, 'preview_local');
   assert.equal(body.firebaseProjectId, 'fire-counsel');
-  assert.deepEqual(body.signIn, { databaseConnected: false, sessionSecretConfigured: false, ready: false });
+  assert.deepEqual(body.signIn, {
+    databaseConnected: false,
+    sessionSecretConfigured: false,
+    ready: false,
+    missing: ['DATABASE_URL', 'SESSION_SECRET'],
+  });
 });
 
 test('/api/health shows a configured deployment as ready', async () => {
@@ -101,7 +110,7 @@ test('/api/health shows a configured deployment as ready', async () => {
   );
   const body = (await (await app.request('/api/health')).json()) as any;
   assert.equal(body.databaseMode, 'neon_postgres');
-  assert.deepEqual(body.signIn, { databaseConnected: true, sessionSecretConfigured: true, ready: true });
+  assert.deepEqual(body.signIn, { databaseConnected: true, sessionSecretConfigured: true, ready: true, missing: [] });
 });
 
 test('silent sign-in is attempted once per tab, and never without storage', () => {

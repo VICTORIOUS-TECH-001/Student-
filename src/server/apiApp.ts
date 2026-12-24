@@ -4,7 +4,7 @@ import type { DatabaseDriver } from './database.ts';
 import { FireCounselRepository } from './db.ts';
 import { ACADEMIC_LEVELS, signInFireCounselAccount } from './fireCounselAccount.ts';
 import { FIREBASE_PROJECT_ID, SignInError, verifyFirebaseIdToken } from './firebaseToken.ts';
-import { signInReadiness } from './env.ts';
+import { SESSION_SECRET_MIN_LENGTH, signInReadiness } from './env.ts';
 import {
   addCard, addTask, forgetFact, rateReview, recordMarkedExam, rememberFact, rememberFromMessage, removeTask,
   setRecommendation, setTaskDone, studentBrief, studyOverview, withAiAllowance,
@@ -155,8 +155,10 @@ export function createApiApp(getEnv: (c: any) => AppEnv, realtime: RealtimeHooks
       throw new SignInError(503, 'The Fire Counsel database is not connected yet.');
     }
     if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32) {
-      console.error('SESSION_SECRET must be set to at least 32 characters.');
-      throw new SignInError(503, 'Sign-in is not set up on this server yet.');
+      // The owner reads this in `wrangler tail`; the student sees only the
+      // sentence below, which tells them there is nothing to retry.
+      console.error(`SESSION_SECRET is missing or shorter than ${SESSION_SECRET_MIN_LENGTH} characters on this deployment.`);
+      throw new SignInError(503, 'The workspace is not finished being set up. Tell the Fire Counsel administrator.');
     }
     const body = await c.req.json<Record<string, any>>().catch(() => ({} as Record<string, any>));
     const identity = await verifyFirebaseIdToken(String(body.idToken ?? ''));

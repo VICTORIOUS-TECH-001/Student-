@@ -438,6 +438,8 @@ export interface SystemHealthStatus {
     databaseConnected: boolean;
     sessionSecretConfigured: boolean;
     ready: boolean;
+    /** Variable names the deployment still needs; safe to show, never values. */
+    missing?: Array<'DATABASE_URL' | 'SESSION_SECRET'>;
   };
   /** The Firebase project student ID tokens are checked against. */
   firebaseProjectId?: string;

@@ -68,6 +68,9 @@ export function resolveNodeEnv(source: Record<string, string | undefined>): AppE
   return resolveAppEnv(raw as unknown as AppEnv);
 }
 
+/** A setting that stops Google sign-in until the deployment is given it. */
+export type SignInSetting = 'DATABASE_URL' | 'SESSION_SECRET';
+
 export interface SignInReadiness {
   /** The Neon database this deployment reads Fire Counsel's tables from. */
   databaseConnected: boolean;
@@ -75,6 +78,8 @@ export interface SignInReadiness {
   sessionSecretConfigured: boolean;
   /** Google sign-in can only work when both are in place. */
   ready: boolean;
+  /** The variable names still to be set, for the owner reading /api/health. */
+  missing: SignInSetting[];
 }
 
 export const SESSION_SECRET_MIN_LENGTH = 32;
@@ -82,9 +87,13 @@ export const SESSION_SECRET_MIN_LENGTH = 32;
 export function signInReadiness(env: Pick<AppEnv, 'DB' | 'SESSION_SECRET'>): SignInReadiness {
   const databaseConnected = Boolean(env.DB);
   const sessionSecretConfigured = (env.SESSION_SECRET ?? '').length >= SESSION_SECRET_MIN_LENGTH;
+  const missing: SignInSetting[] = [];
+  if (!databaseConnected) missing.push('DATABASE_URL');
+  if (!sessionSecretConfigured) missing.push('SESSION_SECRET');
   return {
     databaseConnected,
     sessionSecretConfigured,
-    ready: databaseConnected && sessionSecretConfigured,
+    ready: missing.length === 0,
+    missing,
   };
 }

@@ -28,6 +28,7 @@ If Fire Counsel's own address changes, build with `VITE_FIRE_COUNSEL_URL` set to
 ```bash
 npm run preflight                         # DATABASE_URL, SESSION_SECRET, schema, shared UIDs
 npm run preflight -- --uid=<firebase uid> # one real student, by the UID Fire Counsel uses
+npm run verify:deployed                   # the live Worker: /api/health, no secrets shown
 ```
 
 `/api/health` reports the same thing at runtime: `databaseMode`, `signIn.ready`

@@ -66,12 +66,23 @@ The deployment must be built **from this repository** (`npx vite build` +
 serving those files is a different build with different settings, and the
 instructions on this page do not apply to it.
 
-## 4. Allow the address in Firebase
+## 4. Allow the address in Firebase (required, separate from the secrets)
 
-Firebase Console → Authentication → Settings → Authorized domains → add the
-Worker's hostname. Without it Google sign-in fails with
-`auth/unauthorized-domain`, which the sign-in page shows as "Google sign-in is
-not switched on for this address yet".
+Firebase checks the hostname of the page before it opens any Google window, so a
+correct `DATABASE_URL` and `SESSION_SECRET` still leave students on a sign-in page
+that says **"Google sign-in is not switched on for this address yet"**. That
+sentence is `auth/unauthorized-domain`, and it is fixed here, not in Neon:
+
+1. Firebase Console → project **fire-counsel** → **Authentication**.
+2. **Settings** tab → **Authorized domains** → **Add domain**.
+3. Enter the hostname exactly, with no scheme and no path:
+   `student.fire-counsel-student-workspace.workers.dev`
+4. Save, wait a minute, then reload the workspace. A hard refresh helps: the
+   first visit in a tab remembers its one silent attempt per tab.
+
+No wildcard is needed or accepted, and `workers.dev` itself must not be entered:
+the entry is this one host. Both the silent sign-in and the "Continue with
+Google" button fail with the same message until the domain is listed.
 
 ## 5. Run `db/schema.sql` once
 
@@ -122,6 +133,9 @@ If the wall still appears, `/api/health`, `npm run verify:deployed` and
   shorter than 32 characters.
 - `firebaseProjectId` not `fire-counsel` → the Worker was built from another
   repository or an older commit.
-- Everything green but the gate still shows → the hostname is not in Firebase's
-  authorized domains, or the browser blocks session storage, in which case the
-  workspace deliberately stays on the manual "Continue with Google" button.
+- The page says **"Google sign-in is not switched on for this address yet"** →
+  `auth/unauthorized-domain`: step 4 above. Secrets are already fine; this is
+  Firebase's own hostname check.
+- `/api/health` is fully green but nothing signs in → the browser blocks session
+  storage, so the workspace deliberately stays on the manual "Continue with
+  Google" button rather than risking a redirect loop.

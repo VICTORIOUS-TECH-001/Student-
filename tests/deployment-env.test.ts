@@ -13,6 +13,13 @@ import {
 } from '../src/server/env.ts';
 import { describeSignInSetup } from '../src/lib/setupMessage.ts';
 import {
+  UNAUTHORIZED_DOMAIN_MESSAGE,
+  UNKNOWN_SIGN_IN_MESSAGE,
+  describeSignInError,
+  isSignInSetupError,
+  signInErrorCode,
+} from '../src/lib/signInErrors.ts';
+import {
   SILENT_SIGN_IN_FLAG,
   clearSilentSignInAttempt,
   markSilentSignInAttempt,
@@ -178,4 +185,22 @@ test('the sign-in page names the setting the server is missing', () => {
   // A build from before any of this reports nothing: say nothing.
   assert.equal(describeSignInSetup({}), null);
   assert.equal(describeSignInSetup(null), null);
+});
+
+test('an address Firebase does not know is reported as the owner\'s job, at once', () => {
+  const error = Object.assign(new Error('Firebase: Error (auth/unauthorized-domain).'), { code: 'auth/unauthorized-domain' });
+  assert.equal(signInErrorCode(error), 'auth/unauthorized-domain');
+  assert.equal(describeSignInError(error), UNAUTHORIZED_DOMAIN_MESSAGE);
+  // The silent attempt must stop and say so, not fail silently on every load.
+  assert.equal(isSignInSetupError(error), true);
+  assert.equal(isSignInSetupError({ code: 'auth/operation-not-allowed' }), true);
+
+  // Ordinary Google refusals belong to the student, not the console.
+  assert.equal(isSignInSetupError({ code: 'auth/popup-closed-by-user' }), false);
+  assert.match(describeSignInError({ code: 'auth/popup-closed-by-user' }), /Google window was closed/);
+
+  // Anything unrecognised stays vague and safe.
+  assert.equal(describeSignInError(undefined), UNKNOWN_SIGN_IN_MESSAGE);
+  assert.equal(describeSignInError(new Error('boom')), UNKNOWN_SIGN_IN_MESSAGE);
+  assert.equal(isSignInSetupError(null), false);
 });

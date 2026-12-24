@@ -1,5 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiFetch, closeSession, getAuthToken, openSession } from './lib/api.ts';
+import { finishRedirectSignIn, silentGoogleSignIn } from './lib/firebase.ts';
+import {
+  browserAttemptStore,
+  markSilentSignInAttempt,
+  shouldAttemptSilentSignIn,
+} from './lib/silentSignIn.ts';
 import { useOldData } from './lib/moveOldData.ts';
 import { WorkspaceShell } from './components/WorkspaceShell.tsx';
 import { OverviewPage } from './components/OverviewPage.tsx';
@@ -37,6 +43,9 @@ function isAdminStudioRoute(): boolean {
   const p = window.location.pathname.replace(/\/+$/, '') || '/';
   return p === '/admin-studio' || p.startsWith('/admin-studio/') || p === '/admin' || p.startsWith('/admin/');
 }
+
+/** One silent attempt per page load, however many times boot runs. */
+let silentAttemptStarted = false;
 
 function StudentWorkspaceApp() {
   const [darkMode, setDarkMode] = useState(true);
@@ -137,15 +146,58 @@ function StudentWorkspaceApp() {
     }
   }, [loadWorkspaceData]);
 
-  // Continue with the Google account already signed in on this browser.
+  // Continue with the Google account already signed in on this browser. The
+  // workspace has its own origin, so this includes a silent visit to Google for
+  // a student who signed in on the main Fire Counsel site.
   useEffect(() => {
     async function boot() {
       try {
-        setHealth(await apiFetch<SystemHealthStatus>('/api/health'));
-        const known = await openSession();
-        if (known) await handleSignedIn(known);
-      } catch (err) {
-        setBootError(err instanceof Error ? err.message : 'Your workspace could not be opened.');
+        let bootHealth: SystemHealthStatus;
+        try {
+          bootHealth = await apiFetch<SystemHealthStatus>('/api/health');
+        } catch (err) {
+          setBootError(err instanceof Error ? err.message : 'Your workspace could not be opened.');
+          return;
+        }
+        setHealth(bootHealth);
+
+        // Back from Google, or opening normally: finish any sign-in in flight.
+        await finishRedirectSignIn();
+
+        let known: UserProfile | null = null;
+        try {
+          known = await openSession();
+        } catch (err) {
+          // The server's own message is something a student can act on.
+          setBootError(err instanceof Error ? err.message : 'Your workspace could not be opened.');
+          return;
+        }
+        if (known) {
+          await handleSignedIn(known);
+          return;
+        }
+
+        if (bootHealth.signIn && !bootHealth.signIn.ready) {
+          // Never send a student through Google when the server cannot open a
+          // session afterwards.
+          setBootError('Your workspace cannot open a session right now. Tell the Fire Counsel administrator, then try again.');
+          return;
+        }
+        if (bootHealth.databaseMode !== 'neon_postgres') return;
+
+        const store = browserAttemptStore();
+        if (silentAttemptStarted || !shouldAttemptSilentSignIn(store)) return;
+        // Leaves the page for Google with prompt=none; a student who is not
+        // signed into Google comes straight back to the sign-in button.
+        silentAttemptStarted = true;
+        markSilentSignInAttempt(store);
+        try {
+          await silentGoogleSignIn();
+        } catch (err) {
+          // A refused silent sign-in is not an error a student can act on: the
+          // sign-in page is already behind this.
+          console.info('Silent sign-in did not start:', err instanceof Error ? err.message : err);
+        }
       } finally {
         setBooting(false);
       }
@@ -156,6 +208,9 @@ function StudentWorkspaceApp() {
   const movedMessage = useOldData(Boolean(user), loadStudy);
 
   async function handleSignOut() {
+    // This tab keeps its record of the silent attempt, so the reload below does
+    // not sign the student straight back in.
+    markSilentSignInAttempt(browserAttemptStore());
     await closeSession();
     // Start clean, so nothing of this student stays on a shared computer.
     window.location.assign('/');

@@ -6,7 +6,9 @@ import {
   TotpMultiFactorGenerator,
   getAuth,
   getMultiFactorResolver,
+  getRedirectResult,
   signInWithPopup,
+  signInWithRedirect,
   signOut as firebaseSignOut,
   type MultiFactorResolver,
 } from 'firebase/auth';
@@ -67,6 +69,35 @@ export async function confirmAuthenticatorCode(code: string): Promise<void> {
   } catch (error) {
     throw readable(error);
   }
+}
+
+/**
+ * Finishes a Google sign-in this tab left for and came back from. Silent and
+ * interactive redirects both land here, so a page load never shows the wall
+ * while a sign-in is still completing.
+ */
+export async function finishRedirectSignIn(): Promise<boolean> {
+  try {
+    const result = await getRedirectResult(auth);
+    return Boolean(result?.user);
+  } catch (error) {
+    // Google needed something only the student can answer. The sign-in button
+    // below the wall takes it from here.
+    console.info('No Google sign-in to finish:', (error as { code?: string })?.code ?? error);
+    return false;
+  }
+}
+
+/**
+ * Signs in the Google account already signed into this browser, without showing
+ * Google's screens. `prompt: none` is the whole point: when Google does need the
+ * student to choose or consent, it comes back with an error and the sign-in
+ * button stays on screen. Never call this after the student chose to sign out.
+ */
+export async function silentGoogleSignIn(): Promise<void> {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'none' });
+  await signInWithRedirect(auth, provider);
 }
 
 /** The current Google sign-in, or null when nobody is signed in on this browser. */

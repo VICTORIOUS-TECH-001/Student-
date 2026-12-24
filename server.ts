@@ -7,6 +7,7 @@ import { createApiApp, type AppEnv } from './src/server/apiApp.ts';
 import { verifySessionToken, getSigningSecret } from './src/server/security.ts';
 import { FireCounselRepository } from './src/server/db.ts';
 import { createNeonDriver } from './src/server/database.ts';
+import { resolveNodeEnv } from './src/server/env.ts';
 import type { NotificationRecord, ReadingGroupMessage } from './src/shared/types.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -43,26 +44,8 @@ async function startServer() {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
 
-  const getEnv = (): AppEnv => ({
-    DATABASE_URL: process.env.DATABASE_URL,
-    DB: db,
-    AI_API_KEY: process.env.AI_API_KEY,
-    AI_BASE_URL: process.env.AI_BASE_URL,
-    AI_DEFAULT_MODEL: process.env.AI_DEFAULT_MODEL,
-    AI_TIMEZONE: process.env.AI_TIMEZONE,
-    ALLOW_SAMPLE_SIGN_IN: process.env.ALLOW_SAMPLE_SIGN_IN,
-    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
-    OPENAI_API_KEY: process.env.OPENAI_API_KEY,
-    OPENAI_BASE_URL: process.env.OPENAI_BASE_URL,
-    OPENAI_MODEL: process.env.OPENAI_MODEL,
-    CF_ACCOUNT_ID: process.env.CF_ACCOUNT_ID,
-    CF_API_TOKEN: process.env.CF_API_TOKEN,
-    CF_AI_MODEL: process.env.CF_AI_MODEL,
-    SESSION_SECRET: process.env.SESSION_SECRET,
-    RESEND_API_KEY: process.env.RESEND_API_KEY,
-    EMAIL_FROM: process.env.EMAIL_FROM,
-    APP_URL: process.env.APP_URL,
-  });
+  // Same names and defaults as the Fire Counsel service, via resolveNodeEnv.
+  const getEnv = (): AppEnv => ({ ...resolveNodeEnv(process.env), DB: db });
 
   wss.on('connection', (ws) => {
     let authed: AuthedSocket | null = null;

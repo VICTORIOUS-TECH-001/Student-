@@ -15,9 +15,15 @@ run_worker_first = ["/api/*"]
 [vars]
 AI_TIMEZONE = "Africa/Lagos"
 
-# Secrets, set with `npx wrangler secret put <NAME>` or in the Cloudflare dashboard:
+# Secrets, set with `npx wrangler secret put <NAME>` or in the Cloudflare dashboard.
+# docs/SHARED_NEON_SETUP.md lists all of them, where each value comes from, and
+# what Fire Counsel's service sets that this Worker does not need.
 # - DATABASE_URL     the same Neon connection string Fire Counsel uses
-# - AI_API_KEY       the same Fire Counsel AI key
+# - AI_API_KEY       the same Fire Counsel AI key (VICTORIOUS_API_KEY also works)
 # - SESSION_SECRET   a new random value of at least 32 characters
 # - RESEND_API_KEY, EMAIL_FROM and APP_URL   optional, for email notifications
-# - AI_BASE_URL, AI_DEFAULT_MODEL   only if Fire Counsel sets them
+# - AI_BASE_URL, AI_DEFAULT_MODEL   optional; the Fire Counsel defaults apply if unset
+#
+# The deployed address belongs to a Worker named `student` on the account whose
+# workers.dev subdomain is `firecounselpdf`. `npx wrangler deploy --name student`
+# publishes there; plain `npx wrangler deploy` publishes under the name above.

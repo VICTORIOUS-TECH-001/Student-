@@ -50,9 +50,32 @@ function isAdminStudioRoute(): boolean {
 /** One silent attempt per page load, however many times boot runs. */
 let silentAttemptStarted = false;
 
+const WORKSPACE_TABS: WorkspaceTab[] = [
+  'overview', 'social', 'library', 'coach', 'exams', 'schedule',
+  'results', 'groups', 'shared', 'notifications', 'settings',
+];
+
+/** Direct links into a tab: /?tab=social (or /social) opens Fire Counsel Social. */
+function tabFromUrl(): WorkspaceTab {
+  if (typeof window === 'undefined') return 'overview';
+  const path = window.location.pathname.replace(/\/+$/, '');
+  if (path === '/social') return 'social';
+  const q = new URLSearchParams(window.location.search).get('tab');
+  return q && (WORKSPACE_TABS as string[]).includes(q) ? (q as WorkspaceTab) : 'overview';
+}
+
+function syncTabToUrl(tab: WorkspaceTab) {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  if (tab === 'overview') url.searchParams.delete('tab');
+  else url.searchParams.set('tab', tab);
+  if (url.pathname === '/social' && tab !== 'social') url.pathname = '/';
+  window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
 function StudentWorkspaceApp() {
   const [darkMode, setDarkMode] = useState(true);
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => tabFromUrl());
   const [user, setUser] = useState<UserProfile | null>(null);
   const [booting, setBooting] = useState(true);
   const [ready, setReady] = useState(false);
@@ -88,6 +111,12 @@ function StudentWorkspaceApp() {
   }, [darkMode]);
 
   const loadStudy = useCallback(async () => setStudy(await apiFetch<StudyOverview>('/api/study')), []);
+
+  const selectTab = useCallback((t: WorkspaceTab) => {
+    setActiveExamForPlayer(null);
+    setActiveTab(t);
+    syncTabToUrl(t);
+  }, []);
 
   const loadWorkspaceData = useCallback(async () => {
     const [
@@ -350,17 +379,14 @@ function StudentWorkspaceApp() {
     <WorkspaceConfigProvider config={workspaceConfig}>
       <WorkspaceShell
         activeTab={activeTab}
-        onSelectTab={(t) => {
-          setActiveExamForPlayer(null);
-          setActiveTab(t);
-        }}
+        onSelectTab={selectTab}
         user={user}
         unreadCount={unreadCount}
         darkMode={darkMode}
         onToggleDark={() => setDarkMode((d) => !d)}
         searchQuery={globalSearch}
         onSearchChange={setGlobalSearch}
-        onSearchSubmit={() => setActiveTab('library')}
+        onSearchSubmit={() => selectTab('library')}
         onSignOut={() => void handleSignOut()}
       >
         {workspaceConfig?.workspace.announcementEnabled && workspaceConfig.workspace.announcementBanner.trim() && (
@@ -390,7 +416,7 @@ function StudentWorkspaceApp() {
               groups={groups}
               notifications={notifications}
               study={study}
-              onNavigate={setActiveTab}
+              onNavigate={selectTab}
               onOpenCreateExam={() => {
                 setPreselectedSource(null);
                 setWizardOpen(true);

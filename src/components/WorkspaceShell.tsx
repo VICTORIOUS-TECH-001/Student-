@@ -119,6 +119,22 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         </nav>
 
         <div className="p-3 space-y-3 border-t border-neutral-200 dark:border-white/[0.06]">
+          <button
+            type="button"
+            onClick={() => handleNav('social')}
+            aria-current={activeTab === 'social' ? 'page' : undefined}
+            className={`w-full flex items-center gap-3 rounded-xl bg-gradient-to-r from-[#EA580C] to-[#C2410C] hover:from-[#F97316] hover:to-[#EA580C] text-white px-3.5 py-3 text-left shadow-[0_4px_16px_rgba(234,88,12,0.35)] transition-colors ${activeTab === 'social' ? 'ring-2 ring-[#FDBA74]/80' : ''}`}
+          >
+            <span className="w-9 h-9 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+              <Flame className="w-5 h-5" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-bold leading-tight">Open Fire Counsel Social</span>
+              <span className="block text-[11px] text-white/80 leading-tight mt-0.5">Reels · Articles · Profiles · Groups</span>
+            </span>
+            <ChevronRight className="w-4 h-4 shrink-0" />
+          </button>
+
           <div className="rounded-xl border border-neutral-200 dark:border-white/[0.08] bg-neutral-50 dark:bg-[#16171C] glass-tile-inner p-3">
             <div className="flex items-center gap-2.5 mb-2.5">
               {user.avatarUrl ? (
@@ -209,7 +225,21 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                 );
               })}
             </nav>
-            <div className="p-3 border-t border-neutral-200 dark:border-white/[0.08]">
+            <div className="p-3 border-t border-neutral-200 dark:border-white/[0.08] space-y-2">
+              <button
+                type="button"
+                onClick={() => handleNav('social')}
+                className="w-full flex items-center gap-3 rounded-xl bg-gradient-to-r from-[#EA580C] to-[#C2410C] text-white px-3.5 py-3 text-left"
+              >
+                <span className="w-9 h-9 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+                  <Flame className="w-5 h-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-bold leading-tight">Open Fire Counsel Social</span>
+                  <span className="block text-[11px] text-white/80 leading-tight mt-0.5">Reels · Articles · Profiles · Groups</span>
+                </span>
+                <ChevronRight className="w-4 h-4 shrink-0" />
+              </button>
               <button
                 type="button"
                 onClick={onSignOut}
@@ -263,6 +293,21 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleNav('social')}
+              aria-current={activeTab === 'social' ? 'page' : undefined}
+              className={`flex items-center gap-1.5 min-h-[40px] rounded-xl px-3 text-sm font-bold text-white transition-colors ${
+                activeTab === 'social'
+                  ? 'bg-[#9A3412] ring-2 ring-[#FDBA74]/70'
+                  : 'bg-[#EA580C] hover:bg-[#C2410C]'
+              }`}
+            >
+              <Flame className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Fire Counsel Social</span>
+              <span className="sm:hidden">Social</span>
+            </button>
+
             <button
               type="button"
               onClick={onToggleDark}

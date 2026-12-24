@@ -97,10 +97,14 @@ npm run preflight -- --uid=<uid>  # ...and check one real student by Firebase UI
 ```
 
 ```bash
-# 2. What the Worker itself reports (no secrets in the response).
-curl -s https://student.firecounselpdf.workers.dev/api/health
-# expect: databaseMode "neon_postgres", signIn.ready true,
-#         firebaseProjectId "fire-counsel", sampleSignIn false
+# 2. What the deployed Worker reports (no secrets in the response).
+npm run verify:deployed
+# or against another address:
+npm run verify:deployed -- https://<worker-host>
+
+# expect every line PASS: databaseMode "neon_postgres", signIn.ready true,
+#         firebaseProjectId "fire-counsel", sampleSignIn false.
+# A FAIL line names the variable to set; exit code 1 means students meet the wall.
 ```
 
 3. In a browser signed into Google for Fire Counsel, open the workspace. The
@@ -109,8 +113,14 @@ curl -s https://student.firecounselpdf.workers.dev/api/health
    chooser and no password. Their profile, exams, groups and materials come from
    Neon under the same Firebase UID.
 
-If the wall still appears, `/api/health` and `npm run preflight` name the cause:
+If the wall still appears, `/api/health`, `npm run verify:deployed` and
+`npm run preflight` name the cause:
 
+- The sign-in page says **"Sign-in is not set up on this server yet"** →
+  `SESSION_SECRET` is missing or shorter than 32 characters. The database check
+  runs first in `POST /api/auth/firebase`, so this message means `DATABASE_URL`
+  is already fine and only the secret is missing:
+  `npx wrangler secret put SESSION_SECRET`.
 - `databaseMode: "preview_local"` / `signIn.databaseConnected: false` →
   `DATABASE_URL` is missing or was not set as a Worker secret.
 - `signIn.sessionSecretConfigured: false` → `SESSION_SECRET` is missing or
